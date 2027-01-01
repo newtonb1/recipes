@@ -69,9 +69,9 @@ async function flush() {
   } catch (e) {
     console.error(e);
     batch.forEach((r) => unsaved.add(r));
-    toast('Could not save in this browser. Save a backup file so nothing is lost.', 'Save a backup', backup);
+    toast('Could not save in this browser. Save a copy so nothing is lost.', 'Save', saveBook);
   }
-  backupNote();
+  saveNote();
 }
 
 function remember() {
@@ -137,22 +137,103 @@ function crossable(cell, id, inside, done) {
   return flip;
 }
 
+/* ---------- bold, italic, underline ---------- */
+
+const STYLES = { b: ['bold', 'Bold'], i: ['italic', 'Italic'], u: ['underline', 'Underline'] };
+const runsOf = (text, rich) => (rich && rich.map(([t]) => t).join('') === text ? rich : [[text, '']]);
+function styled(runs) {
+  return runs.map(([text, flags]) => [...flags].reduce((inner, tag) => el(tag, {}, inner), document.createTextNode(text)));
+}
+/* Read what the browser's editor made back into plain runs, keeping only b, i and u. */
+function readRuns(root) {
+  const out = [];
+  const add = (text, flags) => {
+    const last = out.at(-1);
+    if (last && last[1] === flags) last[0] += text; else if (text) out.push([text, flags]);
+  };
+  const visit = (node, flags) => {
+    if (node.nodeType === 3) return add(node.data, flags);
+    if (node.nodeName === 'BR') return add('\n', flags);
+    const tag = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u' }[node.nodeName];
+    const st = node.style ?? {};
+    const on = new Set(flags);
+    if (tag) on.add(tag);
+    if (node !== root) {
+      if (+st.fontWeight >= 600 || st.fontWeight === 'bold') on.add('b');
+      if (st.fontStyle === 'italic') on.add('i');
+      if (st.textDecoration?.includes('underline')) on.add('u');
+      if (/^(DIV|P)$/.test(node.nodeName) && out.length) add('\n', '');
+    }
+    const next = [...'biu'].filter((c) => on.has(c)).join('');
+    node.childNodes.forEach((k) => visit(k, next));
+  };
+  visit(root, '');
+  const last = out.at(-1);
+  if (last?.[0].endsWith('\n')) { last[0] = last[0].slice(0, -1); if (!last[0]) out.pop(); }
+  return out;
+}
+function writeRuns(owner, key, richKey, runs) {
+  const text = runs.map(([t]) => t).join('');
+  owner[key] = text.trim() ? text : '';
+  if (text.trim() && runs.some(([, f]) => f)) owner[richKey] = runs; else delete owner[richKey];
+}
+/* With words selected, styles just those words. Otherwise a button styles the whole cell, while a shortcut
+ * (or anything in the notes) styles what is typed next. */
+function styleText(flag, typingOn = false) {
+  if (ticked.size) {
+    const nodes = [...ticked].map((id) => Tree.find(cur.items, id));
+    const all = nodes.every((n) => runsOf(n.text, n.rich).every(([, f]) => f.includes(flag)));
+    return change(() => nodes.forEach((n) => writeRuns(n, 'text', 'rich', runsOf(n.text, n.rich).map(([t, f]) => [t, [...'biu'].filter((c) => (c === flag ? !all : f.includes(c))).join('')]))));
+  }
+  const box = byKey(active.kind === 'notes' ? 'notes' : `${active.kind}:${active.id}`);
+  if (!box?.textContent) return;
+  if (document.activeElement !== box) focusEnd(box);
+  const whole = getSelection().isCollapsed && !typingOn && active.kind !== 'notes';
+  if (whole) getSelection().selectAllChildren(box);
+  document.execCommand('styleWithCSS', false, false);
+  document.execCommand(STYLES[flag][0]);
+  if (whole) getSelection().collapseToEnd();
+  showStyles();
+}
+function showStyles() {
+  for (const b of $('bar').querySelectorAll('[data-style]')) {
+    const flag = b.dataset.style;
+    const nodes = [...ticked].map((id) => Tree.find(cur.items, id)).filter(Boolean);
+    const on = nodes.length ? nodes.every((n) => runsOf(n.text, n.rich).every(([, f]) => f.includes(flag)))
+      : document.activeElement?.isContentEditable && document.queryCommandState(STYLES[flag][0]);
+    b.setAttribute('aria-pressed', String(!!on));
+  }
+}
+document.addEventListener('selectionchange', () => { if (!$('bar').hidden) showStyles(); });
+
 /* ---------- drawing a recipe ---------- */
 
+/* Auto paper turns sideways once a recipe has enough steps to need the width. */
+const MANY_STEPS = 6;
+const isSide = (r) => (r.page.side === 'auto' ? Math.max(0, ...r.items.map(Tree.depth)) >= MANY_STEPS : r.page.side);
+
 /* Editable text, or plain text when not editing. */
-function field(edit, tag, cls, text, { key, hint, label, write, onEnter, onPaste, onfocus }) {
-  if (!edit) return el(tag, { class: cls, text });
-  const n = el(tag, { class: cls + ' field', text, 'data-key': key, 'data-hint': hint, role: 'textbox', 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'true' });
-  n.setAttribute('contenteditable', 'plaintext-only');
-  if (n.contentEditable !== 'plaintext-only') n.setAttribute('contenteditable', 'true');
+function field(edit, tag, cls, text, { key, hint, label, write, rich, onEnter, onPaste, onfocus }) {
+  const content = rich ? styled(runsOf(text, rich.runs)) : [text];
+  if (!edit) return el(tag, { class: cls }, content);
+  const n = el(tag, { class: cls + ' field', 'data-key': key, 'data-hint': hint, role: 'textbox', 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'true' }, text ? content : []);
+  n.setAttribute('contenteditable', rich ? 'true' : 'plaintext-only');
+  if (!rich && n.contentEditable !== 'plaintext-only') n.setAttribute('contenteditable', 'true');
   n.addEventListener('input', () => {
+    if (rich) {
+      const runs = readRuns(n);
+      if (!runs.some(([t]) => t.trim())) n.textContent = '';
+      return typed(key, () => rich.write(runs));
+    }
     const value = n.innerText.replace(/\n$/, '');
     if (!value.trim()) n.textContent = '';
     typed(key, () => write(value.trim() ? value : ''));
   });
   n.addEventListener('focus', () => onfocus?.());
   n.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && onEnter) { e.preventDefault(); onEnter(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && onEnter) { e.preventDefault(); onEnter(); } else if (e.key === 'Enter' && rich && !e.isComposing) { e.preventDefault(); document.execCommand('insertLineBreak'); }
+    const flag = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase();
+    if (rich && flag && STYLES[flag]) { e.preventDefault(); styleText(flag, true); }
   });
   n.addEventListener('paste', (e) => {
     const t = e.clipboardData?.getData('text/plain');
@@ -167,6 +248,22 @@ function field(edit, tag, cls, text, { key, hint, label, write, onEnter, onPaste
 function picture(id, alt) {
   const src = Store.images.get(id);
   return src ? el('img', { src, alt }) : null;
+}
+
+const NEW_KIND = '\u0000new';
+function kindPicker(now, pick, props = {}, first = 'Choose') {
+  const names = [...new Set([...KINDS, ...recipes.map((r) => r.category.trim()).filter(Boolean)])];
+  const box = el('select', { 'aria-label': 'Kind', ...props, onchange: () => {
+    if (box.value !== NEW_KIND) return pick(box.value);
+    const own = el('input', { placeholder: 'Type a kind', 'aria-label': 'New kind', maxlength: '40' });
+    let done = false;
+    const finish = () => { if (!done) { done = true; pick(own.value.trim()); } };
+    own.addEventListener('blur', finish);
+    own.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(); });
+    box.replaceWith(own);
+    own.focus();
+  } }, el('option', { value: '', text: first }), names.map((n) => el('option', { value: n, text: n, selected: n === now })), el('option', { value: NEW_KIND, text: 'Add your own' }));
+  return box;
 }
 
 /* Builds one recipe. The same function draws the screen, the printed page and the measuring copy. */
@@ -188,33 +285,34 @@ function drawSheet(r, { edit = false, live = false, number = 0 } = {}) {
     meta.length ? el('div', { class: 'meta' }, meta.map(([k, label, hint]) => {
       const cell = el('div', {}, el('span', { class: 'label', text: label }));
       if (k === 'category' && edit) {
-        cell.append(el('input', {
-          value: r.category, placeholder: hint, list: 'categories', 'aria-label': label, 'data-key': k,
-          oninput: (e) => typed(k, () => { cur.category = e.target.value; drawList(); }),
-        }));
+        cell.append(kindPicker(r.category, (v) => change(() => { cur.category = v; }), { 'data-key': k }));
       } else {
         cell.append(field(edit, 'span', 'value', r[k], { key: k, hint, label, onEnter: () => {}, write: (v) => { cur[k] = v; } }));
       }
       return cell;
     })) : null);
 
-  const sheet = el('article', { class: 'sheet' + (r.page.side ? ' sideways' : '') }, head,
-    drawPhotos(r, true, edit, live), drawDiagram(r, edit, live));
+  const main = el('div', {}, drawDiagram(r, edit, live) ?? '');
   if (edit) {
-    if (r.items.length) sheet.append(stepTray());
-    sheet.append(el('div', { class: 'adders' },
+    if (r.items.length) main.append(stepTray());
+    main.append(el('div', { class: 'adders' },
       button('Ingredient', addIngredient, { 'aria-label': 'Add ingredient' }),
       button('Get-ready line', () => addPrep(), { 'aria-label': 'Add a get-ready line' }),
       button('Photos', () => pickPhotos(), { 'aria-label': 'Add photos' })));
   }
   if (edit || r.notes.trim()) {
-    sheet.append(el('section', { class: 'notes' }, el('h2', { text: 'Notes' }),
-      field(edit, 'div', 'body', r.notes, { key: 'notes', hint: 'Tips, swaps, family stories', label: 'Notes', write: (v) => { cur.notes = v; } })));
+    main.append(el('section', { class: 'notes' }, el('h2', { text: 'Notes' }),
+      field(edit, 'div', 'body', r.notes, { key: 'notes', hint: 'Tips, swaps, family stories', label: 'Notes', rich: { runs: r.notesRich, write: (v) => writeRuns(cur, 'notes', 'notesRich', v) }, onfocus: () => setActive('notes') })));
   }
-  sheet.append(drawPhotos(r, false, edit, live) ?? '');
+  const photos = drawPhotos(r, false, edit, live);
+  const side = isSide(r);
+  // On sideways paper the photos sit to the right of the diagram.
+  const sheet = el('article', { class: `sheet ink-${r.page.ink ?? 'black'}${side ? ' sideways' : ''}${side && photos ? ' beside' : ''}` }, head,
+    drawPhotos(r, true, edit, live), el('div', { class: 'spread' }, main, photos));
   return sheet;
 }
 
+const tint = (n) => (n.color ? ' c-' + n.color : '');
 const itemKey = (n) => 'item:' + n.id;
 
 function drawDiagram(r, edit, live) {
@@ -225,10 +323,10 @@ function drawDiagram(r, edit, live) {
   const shownPrep = r.prep.filter((p) => edit || p.text.trim());
   for (const p of shownPrep) {
     const key = 'prep:' + p.id;
-    const td = el('td', { class: 'prep', colSpan: cols, 'data-prep': p.id },
+    const td = el('td', { class: 'prep' + tint(p), colSpan: cols, 'data-prep': p.id },
       field(edit, 'div', 'txt', p.text, {
         key, hint: 'Preheat the oven, grease the pan', label: 'Get-ready line',
-        write: (v) => { p.text = v; }, onEnter: () => addPrep(p.id), onfocus: () => setActive('prep', p.id),
+        rich: { runs: p.rich, write: (v) => writeRuns(p, 'text', 'rich', v) }, onEnter: () => addPrep(p.id), onfocus: () => setActive('prep', p.id),
       }));
     if (edit) td.append(prepTab(p));
     if (live) td.addEventListener('click', crossable(td.firstChild, p.id, [], done));
@@ -239,11 +337,11 @@ function drawDiagram(r, edit, live) {
     for (const c of row) {
       if (c.blank) { tr.append(el('td', { class: 'gap', colSpan: c.colspan, rowSpan: c.rowspan, 'data-row': rows.indexOf(row) })); continue; }
       const n = c.node;
-      const td = el('td', { class: c.step ? 'step' : 'ing', rowSpan: c.rowspan, 'data-id': n.id });
+      const td = el('td', { class: (c.step ? 'step' : 'ing') + tint(n), rowSpan: c.rowspan, 'data-id': n.id });
       const pic = n.img && picture(n.img, n.text);
       const txt = field(edit, 'div', 'txt', n.text, {
         key: itemKey(n), hint: c.step ? 'Do what?' : 'Amount and ingredient', label: c.step ? 'Step' : 'Ingredient',
-        write: (v) => { n.text = v; }, onfocus: () => setActive('item', n.id),
+        rich: { runs: n.rich, write: (v) => writeRuns(n, 'text', 'rich', v) }, onfocus: () => setActive('item', n.id),
         onEnter: c.step ? null : () => addBelow(n.id),
         onPaste: c.step ? null : (t) => pasteList(n, t),
       });
@@ -420,22 +518,27 @@ const SMALLEST = 0.66; // about 8pt type
 async function fitted(r, number) {
   await Store.loadImages(r);
   const sheet = drawSheet(r, { number });
-  const wide = (r.page.side ? 10 : 7.5) * INCH;
-  const tall = (r.page.side ? 7.5 : 10) * INCH - 8;
+  const wide = (isSide(r) ? 10 : 7.5) * INCH;
+  const tall = (isSide(r) ? 7.5 : 10) * INCH - 8;
   const box = el('div', { style: `width:${wide}px` }, sheet);
   $('measure').append(box);
   await Promise.all([document.fonts.ready, ...[...sheet.querySelectorAll('img')].map((i) => i.decode().catch(() => {}))]);
   const table = sheet.querySelector('table');
   let scale = BASE[r.page.size];
-  const spills = () => !!table && table.offsetWidth > wide + 1;
+  const spills = () => !!table && table.offsetWidth > table.parentElement.clientWidth + 1;
   const over = () => {
     sheet.style.setProperty('--s', scale);
     return (r.page.fit && sheet.offsetHeight > tall) || spills();
   };
   sheet.style.setProperty('--s', scale);
   // Many steps: narrow the columns before shrinking the type.
+  sheet.classList.toggle('tight', spills());
+  // No room for photos at the side: they go underneath instead.
+  if (spills()) sheet.classList.remove('beside');
+  sheet.classList.remove('tight');
   const tight = spills();
   sheet.classList.toggle('tight', tight);
+  const beside = sheet.classList.contains('beside');
   // Photos give up room before the words do.
   let photo = 1;
   const setPhoto = () => sheet.style.setProperty('--p', photo);
@@ -445,7 +548,7 @@ async function fitted(r, number) {
   const pages = Math.ceil(sheet.offsetHeight / tall);
   const tooWide = spills();
   box.remove();
-  return { sheet, scale, photo, pages, tight, tooWide };
+  return { sheet, scale, photo, pages, tight, beside, tooWide };
 }
 
 let fitTimer;
@@ -465,8 +568,9 @@ async function fitNow() {
   shown?.style.setProperty('--s', fit.scale);
   shown?.style.setProperty('--p', fit.photo);
   shown?.classList.toggle('tight', fit.tight);
+  shown?.classList.toggle('beside', fit.beside);
   // Kept ready so the browser's own Print menu also works.
-  setPaper(r.page.side);
+  setPaper(isSide(r));
   $('print').replaceChildren(el('div', { class: 'page' }, fit.sheet));
   const diagram = $('desk').querySelector('.diagram');
   if (diagram) diagram.classList.toggle('slides', diagram.scrollWidth > diagram.clientWidth + 2);
@@ -491,7 +595,7 @@ async function printBook() {
   if (!recipes.length) return toast('There are no recipes to print yet.');
   clearTimeout(fitTimer);
   fitRun++;
-  const groups = grouped(recipes);
+  const groups = grouped(recipes).map(([kind, list]) => [kind === KIND_NONE ? 'Other recipes' : kind, list]);
   const pages = [];
   const contents = el('div', { class: 'contents' });
   let number = 0;
@@ -502,7 +606,7 @@ async function printBook() {
       number++;
       ol.append(el('li', {}, el('span', { text: titleOf(r) }), el('span', { text: `No. ${number}` })));
       const { sheet } = await fitted(r, number);
-      pages.push(el('div', { class: 'page ' + (r.page.side ? 'land' : 'port') }, sheet));
+      pages.push(el('div', { class: 'page ' + (isSide(r) ? 'land' : 'port') }, sheet));
     }
     contents.append(ol);
   }
@@ -512,9 +616,22 @@ async function printBook() {
   window.print();
 }
 
+/* Just these recipes, one after another, with no contents page. */
+async function printSome(list) {
+  clearTimeout(fitTimer);
+  fitRun++;
+  const pages = [];
+  for (const r of list) pages.push(el('div', { class: 'page ' + (isSide(r) ? 'land' : 'port') }, (await fitted(r)).sheet));
+  setPaper(null);
+  $('print').replaceChildren(...pages);
+  window.addEventListener('afterprint', refit, { once: true });
+  window.print();
+}
+
 /* ---------- screen ---------- */
 
-const KIND_NONE = 'Everything else';
+const KINDS = ['Appetizers', 'Entrees', 'Sides', 'Soups & Salads', 'Breads', 'Breakfast', 'Desserts', 'Drinks'];
+const KIND_NONE = 'Not sorted';
 function grouped(list) {
   const groups = new Map();
   const names = new Map();
@@ -524,7 +641,8 @@ function grouped(list) {
     if (!names.has(k)) names.set(k, kind || KIND_NONE);
     groups.set(k, [...(groups.get(k) ?? []), r]);
   }
-  return [...groups].sort(([a], [b]) => (!a) - (!b) || a.localeCompare(b)).map(([k, v]) => [names.get(k), v]);
+  const place = (k) => { const i = KINDS.findIndex((x) => x.toLowerCase() === k); return i < 0 ? KINDS.length : i; };
+  return [...groups].sort(([a], [b]) => (!a) - (!b) || place(a) - place(b) || a.localeCompare(b)).map(([k, v]) => [names.get(k), v]);
 }
 
 /* The home page shows each recipe as a small picture of its real page, drawn when it scrolls into view. */
@@ -541,12 +659,14 @@ const watcher = new IntersectionObserver((seen) => seen.forEach(async ({ isInter
   const roomy = Math.max(0, ...r.items.map(Tree.depth)) <= 3;
   sheet.style.setProperty('--s', roomy && rows <= 5 ? 1.7 : roomy && rows <= 8 ? 1.3 : 1);
   target.querySelector('.mini').replaceChildren(sheet);
+  const table = sheet.querySelector('table');
+  for (const s of [1.3, 1]) if (table && table.offsetWidth > table.parentElement.clientWidth + 1) sheet.style.setProperty('--s', s);
 }), { rootMargin: '300px' });
 const cards = new Map(); // kept between visits so the page doesn't flicker
 function miniature(r) {
   const stamp = r.updated + r.title;
   if (cards.get(r.id)?.stamp === stamp) return cards.get(r.id).node;
-  const node = el('button', { type: 'button', class: 'card', 'data-recipe': r.id, 'aria-label': titleOf(r), onclick: () => openRecipe(recipes.find((x) => x.id === r.id)) },
+  const node = el('button', { type: 'button', class: 'card', 'data-recipe': r.id, 'aria-label': titleOf(r), onclick: () => { const now = recipes.find((x) => x.id === r.id); picking ? pick(now) : openRecipe(now); } },
     el('span', { class: 'paper' }, el('span', { class: 'mini', 'aria-hidden': 'true', inert: true })),
     el('b', { text: titleOf(r) }), r.time.trim() ? el('small', { text: r.time }) : null);
   watcher.observe(node);
@@ -554,13 +674,50 @@ function miniature(r) {
   return node;
 }
 
+/* ---------- choosing recipes on the home page ---------- */
+
+const picked = new Set();
+let picking = false;
+function pick(r) {
+  picking = true;
+  picked.has(r.id) ? picked.delete(r.id) : picked.add(r.id);
+  drawPicks();
+}
+function stopPicking() { picking = false; picked.clear(); drawPicks(); }
+function pickMark(r) {
+  return el('button', { type: 'button', class: 'mark', role: 'checkbox', 'aria-checked': 'false', 'data-pick': r.id, 'aria-label': 'Select ' + titleOf(r), onclick: () => pick(r) });
+}
+function drawPicks() {
+  $('home').classList.toggle('picking', picking);
+  $('select').textContent = picking ? 'Cancel' : 'Select';
+  for (const m of $('list').querySelectorAll('.mark')) m.setAttribute('aria-checked', String(picked.has(m.dataset.pick)));
+  const bar = $('pickbar');
+  bar.hidden = !picking;
+  if (!picking) return;
+  const chosen = () => grouped(recipes.filter((r) => picked.has(r.id))).flatMap(([, list]) => list);
+  const shown = [...$('list').querySelectorAll('.mark')].map((m) => m.dataset.pick);
+  const off = !picked.size;
+  bar.replaceChildren(el('span', { text: off ? 'Choose recipes' : `${picked.size} selected` }),
+    shown.every((id) => picked.has(id)) ? '' : button('All', () => { shown.forEach((id) => picked.add(id)); drawPicks(); }, { 'aria-label': 'Select all' }),
+    button('Print', () => printSome(chosen()), { class: 'primary', disabled: off }),
+    off ? '' : kindPicker(null, (kind) => {
+      chosen().forEach((r) => { r.category = kind; touch(r); });
+      stopPicking();
+      drawList();
+    }, { 'aria-label': 'Move to a kind' }, 'Move to'),
+    button('Delete', () => removeRecipes(chosen()), { class: 'danger', disabled: off }),
+    button('', stopPicking, { class: 'x', 'aria-label': 'Close' }));
+  bar.querySelectorAll('select').forEach((x) => { x.value = ''; });
+}
+
 let kindShown = null; // null is every recipe
 /* Tabs for the kinds of recipe. Cards glide to their new places when the tab changes. */
 function drawKinds(groups) {
-  const names = groups.map(([name]) => name);
+  const own = groups.map(([name]) => name).filter((n) => !KINDS.some((k) => k.toLowerCase() === n.toLowerCase()));
+  const names = [...KINDS, ...own];
   if (!names.includes(kindShown)) kindShown = null;
   const old = pillAt($('kinds'));
-  $('kinds').replaceChildren(names.length < 2 ? '' : choices('Show', 'kind', kindShown, [[null, 'All'], ...names.map((n) => [n, n])], (_, kind) => {
+  $('kinds').replaceChildren(choices('Show', 'kind', kindShown, [[null, 'All'], ...names.map((n) => [n, n])], (_, kind) => {
     const before = new Map([...$('list').querySelectorAll('.card')].map((c) => [c.dataset.recipe, c.getBoundingClientRect()]));
     kindShown = kind;
     drawList();
@@ -588,30 +745,32 @@ function drawList() {
     const groups = grouped(recipes);
     drawKinds(groups);
     $('kinds').hidden = !!q;
-    const shown = q ? grouped(hits) : groups.filter(([name]) => !kindShown || name === kindShown);
+    const shown = q ? grouped(hits) : groups.filter(([name]) => !kindShown || name.toLowerCase() === kindShown.toLowerCase());
     const list = shown.flatMap(([, rs]) => rs).sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
     $('list').replaceChildren(el('ul', {},
-      q ? null : el('li', {}, el('button', { type: 'button', class: 'blank', id: 'new', onclick: newRecipe }, el('span', { class: 'sheet-blank' }), el('b', { text: 'New recipe' }))),
-      list.map((r) => el('li', {}, miniature(r)))));
+      q ? null : el('li', {}, el('button', { type: 'button', class: 'blank', id: 'new', onclick: newRecipe }, el('span', { class: 'sheet-blank' }), el('b', { text: 'New recipe' })),
+        button('Import a link or Word file', openLink, { class: 'quiet-link' })),
+      list.map((r) => el('li', {}, miniature(r), pickMark(r)))));
+    drawPicks();
     if (!hits.length && q) $('list').append(el('p', { class: 'empty', text: 'No recipes match that search.' }));
+    else if (!list.length && kindShown) $('list').firstChild.append(el('li', { class: 'none quiet', text: `No ${kindShown.toLowerCase()} yet` }));
   }
-  $('categories').replaceChildren(...[...new Set(recipes.map((r) => r.category.trim()).filter(Boolean))].map((value) => el('option', { value })));
   document.title = cur ? `${titleOf(cur)} · ${bookTitle}` : bookTitle;
 }
 
 const day = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-function backupNote() {
-  $('backup-note').textContent = lastBackup ? `Last saved ${day(lastBackup)}` : 'Not saved yet';
+function saveNote() {
+  $('save-note').textContent = lastBackup ? `Last saved ${day(lastBackup)}` : 'Not saved yet';
 }
-/* A reminder on the home page every few days while there are changes no backup has. */
+/* A reminder on the home page every few days while there are changes no saved copy has. */
 const REMIND = 3 * 864e5;
-async function remindBackup() {
+async function remindSave() {
   if (cur || !$('toast').hidden || lastChange <= lastBackup) return;
   const since = Math.max(lastBackup, (await Store.get('reminded')) ?? 0);
   if (!since) return Store.set('reminded', Date.now());
   if (Date.now() - since < REMIND || cur) return;
   const later = () => Store.set('reminded', Date.now());
-  toast('Recipes live only in this browser. Keep a copy?', 'Save a backup', () => { later(); backup(); }, { stay: true, onclose: later });
+  toast('Recipes live only in this browser. Keep a copy?', 'Save', () => { later(); saveBook(); }, { stay: true, onclose: later });
 }
 
 let homeY = 0;
@@ -630,6 +789,7 @@ async function openRecipe(r, edit = false) {
   typing = null;
   $('bar').hidden = true;
   $('toast').hidden = true;
+  if (r) { picking = false; picked.clear(); }
   const hash = r ? '#' + encodeURIComponent(r.id) : '#';
   if (location.hash !== hash && !(hash === '#' && !location.hash)) history.pushState(null, '', hash);
   if (r) await Store.loadImages(r);
@@ -654,7 +814,7 @@ async function openRecipe(r, edit = false) {
     }).finished.catch(() => {});
     $('desk').firstChild?.style.removeProperty('view-transition-name');
   }
-  if (!r) remindBackup();
+  if (!r) remindSave();
 }
 
 function render(focus) {
@@ -683,7 +843,7 @@ function render(focus) {
   const ids = new Set();
   Tree.walk(cur.items, (n) => ids.add(n.id));
   ticked = new Set([...ticked].filter((id) => ids.has(id)));
-  if (active && !(active.kind === 'item' ? ids.has(active.id) : cur.prep.some((p) => p.id === active.id))) active = null;
+  if (active && active.kind !== 'notes' && !(active.kind === 'item' ? ids.has(active.id) : cur.prep.some((p) => p.id === active.id))) active = null;
   scrollTo(0, y);
   if (focus) focusKey(focus);
   else if (toolId) $(toolId)?.focus({ preventScroll: true });
@@ -704,8 +864,9 @@ function drawTools() {
     button('Save as a file to share', async () => download(fileName(titleOf(r)) + '.json', await Store.toFile([r], ''))),
     button('Delete recipe', removeRecipe, { class: 'danger' }));
   const page = editing ? menu('page-menu', 'Page', 'Page setup',
-    choices('Paper', 'side', r.page.side, [[false, 'Upright'], [true, 'Sideways']], setPage),
+    choices('Paper', 'side', r.page.side, [['auto', 'Auto'], [false, 'Upright'], [true, 'Sideways']], setPage),
     choices('Text', 'size', r.page.size, [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']], setPage),
+    el('div', { class: 'inks' }, el('span', { text: 'Color' }), swatches(Store.INKS, r.page.ink ?? 'black', (c) => setPage('ink', c), 'ink')),
     el('label', {}, el('input', { type: 'checkbox', id: 'page-fit', checked: r.page.fit, onchange: (e) => setPage('fit', e.target.checked) }), ' Shrink to fit one page'),
     el('p', { id: 'fit-note', role: 'status', text: $('fit-note')?.textContent ?? '' })) : null;
   const toggle = () => { $('toast').hidden = true; editing = !editing; active = null; ticked.clear(); render(); $('mode').focus({ preventScroll: true }); };
@@ -733,6 +894,10 @@ function slidePill(root, old) {
     span.animate([{ transform: `translateX(${a.left - b.left}px) scaleX(${a.width / b.width})` }, { transform: 'none' }],
       { duration: 260, easing: 'cubic-bezier(.2, .8, .2, 1)', pseudoElement: '::after' });
   }
+}
+function swatches(names, now, pick, kind) {
+  return el('div', { class: 'swatches', role: 'group', 'aria-label': kind === 'ink' ? 'Line color' : 'Cell color' }, names.map((c) =>
+    button('', () => pick(c), { class: `swatch ${kind}-${c || 'none'}`, 'aria-label': c || 'No color', title: c || 'No color', 'aria-pressed': String((now || '') === c) })));
 }
 function choices(name, key, now, options, pick) {
   return el('fieldset', { class: 'choices ' + key, 'data-key': key }, el('legend', { text: name }), el('div', { class: 'track' }, options.map(([value, text]) =>
@@ -779,31 +944,40 @@ function drawBar(included = 0) {
   bar.hidden = !editing || !(ticked.size || active);
   if (bar.hidden) return;
   let parts;
+  const targets = ticked.size ? [...ticked].map((x) => Tree.find(cur.items, x)) : [node ?? cur.prep.find((p) => p.id === id)].filter(Boolean);
+  const looks = [...Object.entries(STYLES).map(([flag, [, label]]) => button(label[0], () => styleText(flag), { class: 'style ' + flag, 'data-style': flag, 'aria-label': label, title: label })),
+    targets.length ? el('details', { class: 'menu up' }, el('summary', { 'aria-label': 'Cell color', title: 'Cell color' }, el('span', { class: 'drop c-' + (targets[0].color ?? 'none') })),
+      el('div', {}, swatches(['', ...Store.COLORS], targets[0].color, (c) => change(() => {
+        targets.forEach((t) => { if (c) t.color = c; else delete t.color; });
+        return ticked.size ? null : `${active.kind}:${id}`;
+      }), 'c'))) : ''];
   if (ticked.size) {
     const count = included || Tree.plan(cur.items, ticked).hit.flatMap(Tree.leaves).length;
     parts = [el('span', { text: count > ticked.size ? `${ticked.size} selected, ${count} with their steps` : `${ticked.size} selected` }),
-      button('Join into a step', () => addStep(), { class: 'primary' })];
+      ...looks, button('Join into a step', () => addStep(), { class: 'primary' })];
   } else if (node) {
     const step = Tree.isStep(node);
     $('desk').querySelector(`td[data-id="${CSS.escape(id)}"]`)?.classList.add('active');
     const { before, after } = step ? Tree.neighbors(cur.items, id) : {};
     const beside = (label, t, isAfter) => button(label, () => change(() => { Tree.putBeside(cur.items, node, t.id, isAfter); return 'item:' + id; }), { disabled: !t });
-    parts = [...(step ? [beside('Earlier', before, false), beside('Later', after, true)] : []),
+    parts = [...looks, ...(step ? [beside('Earlier', before, false), beside('Later', after, true)] : []),
       node.img ? button('Remove picture', () => change(() => { delete node.img; })) : button('Picture', () => pickPhotos(id), { 'aria-label': 'Add picture' }),
       button('Delete', () => change(() => { active = null; Tree.remove(cur.items, id); }), { class: 'danger', 'aria-label': step ? 'Remove step' : 'Delete ingredient' })];
-  } else {
-    parts = [button('Delete line', () => change(() => { active = null; cur.prep = cur.prep.filter((p) => p.id !== id); }), { class: 'danger' })];
+  } else if (active.kind === 'notes') parts = looks;
+  else {
+    parts = [...looks, button('Delete line', () => change(() => { active = null; cur.prep = cur.prep.filter((p) => p.id !== id); }), { class: 'danger' })];
   }
   bar.replaceChildren(...parts, button('', closeBar, { class: 'x', 'aria-label': 'Close' }));
+  showStyles();
 }
 $('desk').addEventListener('pointerdown', (e) => {
-  if (editing && active && !e.target.closest('.diagram, button')) { active = null; drawBar(); }
+  if (editing && active && !e.target.closest('.diagram, .notes, button')) { active = null; drawBar(); }
 });
 $('desk').addEventListener('focusin', (e) => {
-  if (active && !e.target.closest('.diagram')) { active = null; drawBar(); }
+  if (active && !e.target.closest('.diagram, .notes')) { active = null; drawBar(); }
 });
 // Keep the cursor in the cell when a bar button is pressed.
-$('bar').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+$('bar').addEventListener('mousedown', (e) => e.preventDefault());
 
 /* ---------- editing actions ---------- */
 
@@ -1053,23 +1227,93 @@ function duplicate() {
   touch(r);
   openRecipe(r, true);
 }
-async function removeRecipe() {
-  const r = cur;
+const removeRecipe = () => removeRecipes([cur]);
+async function removeRecipes(list) {
   await flush();
-  recipes = recipes.filter((x) => x !== r);
-  await Store.del(r.id);
-  openRecipe(null);
-  toast(`Deleted ${titleOf(r)}.`, 'Undo', () => { recipes.push(r); touch(r); openRecipe(r); });
+  recipes = recipes.filter((r) => !list.includes(r));
+  for (const r of list) await Store.del(r.id);
+  stopPicking();
+  const wasOpen = !!cur;
+  if (cur) await openRecipe(null); else drawList();
+  const only = list.length === 1;
+  toast(only ? `Deleted ${titleOf(list[0])}.` : `Deleted ${list.length} recipes.`, 'Undo', () => {
+    recipes.push(...list);
+    list.forEach((r) => touch(r));
+    if (wasOpen) openRecipe(list[0]); else drawList();
+  });
 }
 
-/* ---------- backup files ---------- */
+/* ---------- a recipe from a link ---------- */
 
-async function backup() {
+function openLink() {
+  $('link-text').value = '';
+  $('link-note').textContent = '';
+  $('link').showModal();
+}
+$('link-word').addEventListener('click', () => { $('file-word').value = ''; $('file-word').click(); });
+$('file-word').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const say = (t) => { $('link-note').textContent = t; };
+  if (/\.doc$/i.test(file.name)) return say('This is an older kind of Word file. Open it in Word, choose Save As, pick .docx, then try again.');
+  say('Reading the document.');
+  let found;
+  try { found = await Word.read(file); } catch (err) {
+    console.error(err);
+    return say('That file could not be read. Check that it opens in Word and is saved as .docx.');
+  }
+  if (!found.length) return say('No recipes found. Each recipe needs a title and a list of ingredients. You can also paste one here.');
+  let missed = 0;
+  for (const f of found) {
+    missed += f.missed;
+    for (const image of f.images) {
+      try { f.recipe.photos.push({ id: Tree.newId(), img: await Store.addImage(await shrink(image, 1600)), caption: '', size: 'medium', top: false }); } catch (err) { console.error(err); missed++; }
+    }
+  }
+  const added = found.map((f) => f.recipe);
+  recipes.push(...added);
+  added.forEach((r) => touch(r));
+  $('link').close();
+  kindShown = null;
+  $('search').value = '';
+  drawList();
+  const n = added.length;
+  toast(`Added ${n} ${n === 1 ? 'recipe' : 'recipes'}. Check each one; the full instructions are in its notes.${missed ? ` ${missed} ${missed === 1 ? 'picture' : 'pictures'} could not be read.` : ''}`,
+    'Undo', () => removeRecipes(added), { stay: true });
+});
+$('link-cancel').addEventListener('click', () => $('link').close());
+$('link').querySelector('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $('link-text').value.trim();
+  const say = (t) => { $('link-note').textContent = t; };
+  if (!text) return say('Paste a web address or a recipe first.');
+  const url = /^(https?:\/\/|www\.)\S+$/i.test(text) ? text.replace(/^www\./i, 'https://www.') : null;
+  $('link-go').disabled = true;
+  if (url) say('Reading the page. This can take a few seconds.');
+  const r = url ? await Import.fromLink(url) : Import.fromText(text);
+  $('link-go').disabled = false;
+  if (!$('link').open) return;
+  if (!r) {
+    return say(url ? 'That page could not be read. Open it, copy the ingredients and steps, and paste them here instead.'
+      : 'No ingredients found. Paste the ingredient list, one per line, followed by the steps.');
+  }
+  $('link').close();
+  if (!r.category && kindShown && kindShown !== KIND_NONE) r.category = kindShown;
+  recipes.push(r);
+  touch(r);
+  await openRecipe(r, true);
+  document.activeElement?.blur();
+  toast('This diagram is a first draft. Check the steps; the full instructions are in the notes.', null, null, { stay: true });
+});
+
+/* ---------- saved copies ---------- */
+
+async function saveBook() {
   const day = new Date();
   const stamp = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
   download(`${fileName(bookTitle)}-${stamp}.json`, await Store.toFile(recipes, bookTitle));
   lastBackup = Date.now();
-  backupNote();
+  saveNote();
   await Store.set('lastBackup', lastBackup);
 }
 
@@ -1107,7 +1351,7 @@ $('file-book').addEventListener('change', async (e) => {
   let book;
   try { book = Store.parse(await file.text()); } catch (err) {
     console.error(err);
-    return toast('That file is not a recipe book backup.');
+    return toast('That file is not a saved recipe book.');
   }
   if (book.title && bookTitle === 'Our Recipe Book') setBookTitle(book.title);
   await addToBook(book);
@@ -1131,11 +1375,21 @@ function setBookTitle(t) {
 $('viewer').addEventListener('click', (e) => { if (!e.target.closest('img, p')) $('viewer').close(); });
 $('search').addEventListener('input', drawList);
 $('print-book').addEventListener('click', printBook);
-$('backup').addEventListener('click', backup);
+$('save').addEventListener('click', saveBook);
 $('restore').addEventListener('click', () => { $('file-book').value = ''; $('file-book').click(); });
-$('website').addEventListener('click', async () => {
-  try { await flush(); await addToBook(await fetchWebsiteBook()); } catch (e) { console.error(e); toast('Could not reach the website recipes. Check the internet connection.'); }
-});
+$('select').addEventListener('click', () => { if (picking) stopPicking(); else { picking = true; drawPicks(); } });
+/* When someone publishes new recipes in book.json, offer them once. */
+async function offerNew() {
+  const book = await fetchWebsiteBook();
+  const ids = book.recipes.map((r) => r.id);
+  const known = await Store.get('offered');
+  const seen = () => Store.set('offered', ids);
+  const fresh = known ? book.recipes.filter((r) => !known.includes(r.id) && !recipes.some((m) => m.id === r.id)) : [];
+  if (!fresh.length) return seen();
+  if (cur || !$('toast').hidden) return;
+  toast(fresh.length === 1 ? `New on this site: ${titleOf(fresh[0])}` : `${fresh.length} new recipes on this site`, 'Add to my book',
+    async () => { await seen(); await addToBook({ ...book, recipes: fresh }); }, { stay: true, onclose: seen });
+}
 $('book-title').addEventListener('change', (e) => setBookTitle(e.target.value));
 
 addEventListener('keydown', (e) => {
@@ -1157,6 +1411,7 @@ addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || $('viewer').open || document.body.classList.contains('moving')) return;
   const open = document.querySelector('details.menu[open]');
   if (open) { open.open = false; open.firstChild.focus(); } else if (!$('bar').hidden) closeBar();
+  else if (picking && !document.querySelector('dialog[open]')) stopPicking();
 });
 document.addEventListener('click', (e) => {
   document.querySelectorAll('details.menu[open]').forEach((d) => { if (!d.contains(e.target) || e.target.closest('button')) d.open = false; });
@@ -1200,8 +1455,9 @@ document.addEventListener('visibilitychange', async () => {
     } catch (e) { console.warn('No starter recipes loaded', e); }
   }
   $('book-title').value = bookTitle;
-  backupNote();
+  saveNote();
   const id = decodeURIComponent(location.hash.slice(1));
   await openRecipe(recipes.find((r) => r.id === id) ?? null);
   Store.tidy(recipes).catch(console.error);
+  offerNew().catch((e) => console.info('No site recipes to check', e.message));
 })();

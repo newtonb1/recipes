@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Recipe Book</title>
 <meta name="description" content="Recipes drawn as diagrams. Edit them, add photos, and print them on letter paper.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23fff' stroke='%231f7a3d' stroke-width='1.5' d='M1 1h14v14H1zM1 5.7h6M1 10.3h6M7 1v14M11 1v14'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23fff' stroke='%2324476b' stroke-width='1.5' d='M1 1h14v14H1zM1 5.7h6M1 10.3h6M7 1v14M11 1v14'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 <style id="paper">@page { size: letter portrait; margin: 0.5in; }</style>
 </head>
@@ -15,20 +15,21 @@
     <header>
       <input id="book-title" aria-label="Name of this book" maxlength="60" spellcheck="false">
       <input id="search" type="search" placeholder="Search" aria-label="Search recipes or ingredients">
+      <button id="select">Select</button>
       <details class="menu"><summary aria-label="Book menu" title="Book menu"><span class="dots"></span></summary><div>
         <button id="print-book">Print the whole book</button>
-        <button id="backup">Save a backup file<small id="backup-note"></small></button>
-        <button id="restore">Open a backup file</button>
-        <button id="website">Get recipes from the website</button>
+        <button id="save">Save<small id="save-note"></small></button>
+        <button id="restore">Open a saved book</button>
       </div></details>
     </header>
     <div id="kinds"></div>
     <div id="list"></div>
+    <div id="pickbar" class="dock" role="toolbar" aria-label="Actions for the selected recipes" hidden></div>
   </div>
   <main id="main">
     <div id="tools"></div>
     <div id="desk"></div>
-    <div id="bar" role="toolbar" aria-label="Actions for the selected part" hidden></div>
+    <div id="bar" class="dock" role="toolbar" aria-label="Actions for the selected part" hidden></div>
   </main>
 </div>
 <div id="toast" role="status" hidden></div>
@@ -42,17 +43,32 @@
     </div>
   </form>
 </dialog>
+<dialog id="link" aria-labelledby="link-title">
+  <form method="dialog">
+    <h2 id="link-title">Import recipes</h2>
+    <label for="link-text">Paste a recipe's web address, or the recipe itself</label>
+    <textarea id="link-text" rows="5" spellcheck="false"></textarea>
+    <p id="link-note" role="status"></p>
+    <div class="row">
+      <button type="submit" class="primary" id="link-go">Create recipe</button>
+      <button type="button" id="link-word">Choose a Word file</button>
+      <button type="button" id="link-cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="viewer" aria-label="Photo">
   <button type="button">Close</button>
   <div id="viewer-body"></div>
 </dialog>
 <input id="file-book" type="file" accept=".json,application/json" hidden>
+<input id="file-word" type="file" accept=".docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
 <input id="file-photo" type="file" accept="image/*" multiple hidden>
-<datalist id="categories"></datalist>
 <div id="measure" aria-hidden="true" inert></div>
 <div id="print" aria-hidden="true"></div>
 <script src="tree.js"></script>
 <script src="store.js"></script>
+<script src="import.js"></script>
+<script src="word.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

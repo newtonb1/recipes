@@ -1,4 +1,4 @@
-/* Saves recipes and photos in this browser (IndexedDB), and reads and writes backup files. */
+/* Saves recipes and photos in this browser (IndexedDB), and reads and writes saved copies. */
 const Store = (() => {
   const images = new Map(); // id -> data URL, loaded as needed
   let db = null;
@@ -60,7 +60,22 @@ const Store = (() => {
   const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
   const isImage = (v) => typeof v === 'string' && /^data:image\/(jpeg|png|webp|gif);base64,[a-z0-9+/=]+$/i.test(v);
 
-  /* Backup files may be old, hand-edited or from someone else, so rebuild each recipe field by field. */
+  const COLORS = ['yellow', 'orange', 'pink', 'purple', 'blue', 'green', 'gray'];
+  const INKS = ['black', 'green', 'blue', 'purple', 'red', 'brown'];
+  /* Styled text is a list of [text, flags] where flags are any of b, i, u. */
+  const runs = (v, text) => {
+    if (!Array.isArray(v)) return null;
+    const out = v.filter((x) => Array.isArray(x) && typeof x[0] === 'string').map(([t, f]) => [t, [...'biu'].filter((c) => String(f).includes(c)).join('')]);
+    return out.some(([, f]) => f) && out.map(([t]) => t).join('') === text ? out : null;
+  };
+  function look(from, to) {
+    const rich = runs(from.rich, to.text);
+    if (rich) to.rich = rich;
+    if (COLORS.includes(from.color)) to.color = from.color;
+    return to;
+  }
+
+  /* Saved copies may be old, hand-edited or from someone else, so rebuild each recipe field by field. */
   function clean(r) {
     const seen = new Set();
     const uid = (v) => {
@@ -70,7 +85,7 @@ const Store = (() => {
       return id;
     };
     const node = (n) => {
-      const out = { id: uid(n.id), text: str(n.text) };
+      const out = look(n, { id: uid(n.id), text: str(n.text) });
       if (str(n.img)) out.img = str(n.img, 80);
       if (Array.isArray(n.kids)) {
         out.kids = list(n.kids).map(node);
@@ -83,17 +98,19 @@ const Store = (() => {
       return n?.kids && !n.kids.length ? null : n;
     }).filter(Boolean);
     const page = r.page ?? {};
+    const notesRich = runs(r.notesRich, str(r.notes));
     return {
+      ...(notesRich && { notesRich }),
       id: str(r.id, 80) || Tree.newId(),
       title: str(r.title), serves: str(r.serves), time: str(r.time), from: str(r.from), category: str(r.category),
-      prep: list(r.prep).map((p) => ({ id: uid(p.id), text: str(p.text) })),
+      prep: list(r.prep).map((p) => look(p, { id: uid(p.id), text: str(p.text) })),
       items: fix(list(r.items).map(node)),
       notes: str(r.notes),
       photos: list(r.photos).filter((p) => str(p.img)).map((p) => ({
         id: uid(p.id), img: str(p.img, 80), caption: str(p.caption),
         size: ['small', 'medium', 'large'].includes(p.size) ? p.size : 'medium', top: !!p.top,
       })),
-      page: { side: !!page.side, size: ['small', 'normal', 'large'].includes(page.size) ? page.size : 'normal', fit: page.fit !== false },
+      page: { side: page.side === undefined || page.side === 'auto' ? 'auto' : !!page.side, ink: INKS.includes(page.ink) ? page.ink : 'black', size: ['small', 'normal', 'large'].includes(page.size) ? page.size : 'normal', fit: page.fit !== false },
       updated: Number(r.updated) || 0,
     };
   }
@@ -114,5 +131,5 @@ const Store = (() => {
     return { title: str(raw.title, 60), recipes: list(raw.recipes).map(clean), images: pics };
   }
 
-  return { open, all, put, del, get, set, images, addImage, loadImages, tidy, clean, toFile, parse };
+  return { open, all, put, del, get, set, images, addImage, loadImages, tidy, clean, toFile, parse, COLORS, INKS };
 })();

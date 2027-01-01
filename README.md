@@ -17,13 +17,13 @@ http://localhost:8000. Opening `index.html` directly works too, but without the 
 
 Recipes and photos are saved in the browser they were typed into. They are **not** sent to GitHub, and
 they do not appear on other devices by themselves. Clearing browser data erases them, and Safari may
-erase them after a week without a visit. Use **Save a backup file** regularly. It is in the menu (three dots) on the home page,
+erase them after a week without a visit. Use **Save** regularly to download a copy. It is in the menu (three dots) on the home page,
 along with the other book tools.
 
-- **Move to another device:** save a backup file, then use **Open a backup file** there.
-- **Publish the book:** save a backup file, rename it `book.json`, and replace the one in the repository.
-  New visitors start with those recipes. People who already use the site can press
-  **Get recipes from the website**. Anyone who can open the site can read `book.json`.
+- **Move to another device:** press **Save**, then use **Open a saved book** there.
+- **Publish the book:** press **Save**, rename the file `book.json`, and replace the one in the repository.
+  New visitors start with those recipes. People who already use the site are
+  offered any new ones once. Anyone who can open the site can read `book.json`.
 
 ## Making a diagram
 
@@ -43,6 +43,20 @@ When you are not editing, tap an ingredient or step to cross it off. Crossing of
 what went into it. Marks are only for the moment: they never print and are gone once the tab is closed.
 Tap a photo to enlarge it.
 
+## Importing a Word recipe book
+
+On the home page, press **Import a link or Word file**, then **Choose a Word file**. The document is read in the browser and split
+into recipes, with their pictures. It works best when each recipe has a clear title (a heading, bold or larger
+text) above its ingredients. Check each recipe afterwards. Older `.doc` files need saving as `.docx` first.
+Don't add a private document to this repository, since everything in it is public.
+
+## Adding a recipe from a link
+
+On the home page, press **Import a link or Word file** and paste a recipe's web address. Browsers don't let one site read
+another, so the address is sent to a free page-reading service (allorigins.win, then r.jina.ai) that fetches it.
+Some sites block this. Pasting the recipe's text into the same box always works and sends nothing anywhere.
+The diagram is a first draft; the full instructions are kept in the notes.
+
 ## Organizing
 
 Fill in **Kind** on a recipe (Desserts, Soups) and the home page gets a tab for it. A recipe with a photo
@@ -52,6 +66,7 @@ shows the photo on its card; the rest show their diagram.
 
 **Print** opens the browser's print window, set up for 8.5 x 11 paper. Choose "Save as PDF"
 there to make a file. Recipes shrink to fit one page unless you turn that off.
+To print only some, press **Select** on the home page, choose recipes, then **Print**.
 **Print the whole book** adds a contents page and numbers every recipe.
 
 ## Files
@@ -59,7 +74,9 @@ there to make a file. Recipes shrink to fit one page unless you turn that off.
 | File | What it does |
 |---|---|
 | `tree.js` | The diagram: joining, moving and laying out steps |
-| `store.js` | Saving in the browser, backup files |
+| `store.js` | Saving in the browser, saved copies |
+| `import.js` | Turning a link or pasted text into a recipe |
+| `word.js` | Reading a Word document |
 | `app.js` | The screen, editing and printing |
 | `style.css` | Look of the site and the printed page |
 | `book.json` | Recipes a new visitor starts with |
