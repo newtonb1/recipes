@@ -99,7 +99,12 @@ const Store = (() => {
     }).filter(Boolean);
     const page = r.page ?? {};
     const colors = Object.fromEntries(['title', 'serves', 'time', 'from', 'category'].filter((k) => COLORS.includes(r.colors?.[k])).map((k) => [k, r.colors[k]]));
-    const notesRich = runs(r.notesRich, str(r.notes));
+    // Imports used to put the whole method in the notes, where it printed a second time.
+    let notes = str(r.notes);
+    let original = str(r.original);
+    const old = !original && !r.notesRich && /^([\s\S]*?\n\n)?(1\. [\s\S]+\n\nFrom https?:\/\/\S+)\s*$/.exec(notes);
+    if (old) { notes = (old[1] ?? '').trim(); original = old[2]; }
+    const notesRich = runs(r.notesRich, notes);
     return {
       ...(notesRich && { notesRich }),
       ...(Object.keys(colors).length && { colors }),
@@ -107,7 +112,7 @@ const Store = (() => {
       title: str(r.title), serves: str(r.serves), time: str(r.time), from: str(r.from), category: str(r.category),
       prep: list(r.prep).map((p) => look(p, { id: uid(p.id), text: str(p.text) })),
       items: fix(list(r.items).map(node)),
-      notes: str(r.notes),
+      notes, ...(original && { original }),
       photos: list(r.photos).filter((p) => str(p.img)).map((p) => ({
         id: uid(p.id), img: str(p.img, 80), caption: str(p.caption),
         size: ['small', 'medium', 'large'].includes(p.size) ? p.size : 'medium', top: !!p.top,

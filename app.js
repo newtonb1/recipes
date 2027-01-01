@@ -268,6 +268,16 @@ function kindPicker(now, pick, props = {}, first = 'Choose') {
 
 const fill = (n, ...kids) => { n.append(...kids.filter(Boolean)); return n; };
 
+/* The instructions as imported, kept under the page to check against. They are not part of it and never print. */
+let originalOpen = false;
+function drawOriginal() {
+  return el('details', { class: 'original', open: originalOpen, ontoggle: (e) => { originalOpen = e.target.open; } }, el('summary', { text: 'Original instructions' }),
+    el('p', { text: cur.original }),
+    editing ? el('div', { class: 'row' },
+      button('Redraw the diagram from these', () => { change(() => Object.assign(cur, Import.redraw(cur))); toast('Diagram redrawn.', 'Undo', undo); }),
+      button('Remove these instructions', () => change(() => { delete cur.original; }), { class: 'danger' })) : null);
+}
+
 /* Builds one recipe. The same function draws the screen, the printed page and the measuring copy. */
 function drawSheet(r, { edit = false, live = false, number = 0 } = {}) {
   const meta = [
@@ -550,6 +560,8 @@ async function fitted(r, number) {
   setPhoto();
   if (r.photos.length) while (over() && !spills() && photo > 0.5) { photo = Math.max(0.5, photo - 0.05); setPhoto(); }
   while (over() && scale > SMALLEST) scale = Math.max(SMALLEST, scale - 0.02);
+  // Nothing may hang off the paper's edge, however small that makes it.
+  while (spills() && scale > 0.4) { scale = Math.max(0.4, scale - 0.02); sheet.style.setProperty('--s', scale); }
   const pages = Math.ceil(sheet.offsetHeight / tall);
   const tooWide = spills();
   box.remove();
@@ -572,6 +584,7 @@ async function fitNow() {
   const shown = $('desk').querySelector('.sheet');
   shown?.style.setProperty('--s', fit.scale);
   shown?.style.setProperty('--p', fit.photo);
+  shown?.style.setProperty('--pages', fit.pages);
   shown?.classList.toggle('tight', fit.tight);
   shown?.classList.toggle('beside', fit.beside);
   // Kept ready so the browser's own Print menu also works.
@@ -741,7 +754,7 @@ function drawKinds(groups) {
 function drawList() {
   const q = $('search').value.trim().toLowerCase();
   const words = (r) => {
-    const parts = [r.title, r.category, r.from, r.notes];
+    const parts = [r.original ?? '', r.title, r.category, r.from, r.notes];
     Tree.walk(r.items, (n) => parts.push(n.text));
     return parts.join(' ').toLowerCase();
   };
@@ -843,7 +856,7 @@ function render(focus) {
   const pills = pillAt($('tools'));
   drawTools();
   slidePill($('tools'), pills);
-  $('desk').replaceChildren(sheet);
+  $('desk').replaceChildren(sheet, ...(cur.original ? [drawOriginal()] : []));
   const ids = new Set();
   Tree.walk(cur.items, (n) => ids.add(n.id));
   ticked = new Set([...ticked].filter((id) => ids.has(id)));
@@ -1290,7 +1303,7 @@ $('file-word').addEventListener('change', async (e) => {
   $('search').value = '';
   drawList();
   const n = added.length;
-  toast(`Added ${n} ${n === 1 ? 'recipe' : 'recipes'}. Check each one; the full instructions are in its notes.${missed ? ` ${missed} ${missed === 1 ? 'picture' : 'pictures'} could not be read.` : ''}`,
+  toast(`Added ${n} ${n === 1 ? 'recipe' : 'recipes'}. Check each one; the original instructions are under its page.${missed ? ` ${missed} ${missed === 1 ? 'picture' : 'pictures'} could not be read.` : ''}`,
     'Undo', () => removeRecipes(added), { stay: true });
 });
 $('link-cancel').addEventListener('click', () => $('link').close());
@@ -1315,7 +1328,7 @@ $('link').querySelector('form').addEventListener('submit', async (e) => {
   touch(r);
   await openRecipe(r, true);
   document.activeElement?.blur();
-  toast('This diagram is a first draft. Check the steps; the full instructions are in the notes.', null, null, { stay: true });
+  toast('This diagram is a first draft. Check it against the original instructions under the page.', null, null, { stay: true });
 });
 
 /* ---------- saved copies ---------- */

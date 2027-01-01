@@ -202,7 +202,14 @@ dialog::backdrop { background: #2a252080; }
 .adders button::before { content: '+ '; font-weight: 700; }
 
 #desk .sheet { width: 8.5in; min-height: 11in; margin: 0 auto; padding: .5in; border-radius: 4px; box-shadow: 0 1px 3px #2a252033, 0 12px 36px #2a25201f; }
-#desk .sheet.sideways { width: 11in; min-height: 8.5in; }
+#desk .sheet.sideways { width: 11in; }
+/* The paper on screen is always whole letter pages, with a line where each new page starts. */
+#desk .sheet { --tall: 11in; }
+#desk .sheet.sideways { --tall: 8.5in; }
+#desk .sheet { min-height: calc(var(--tall) * var(--pages, 1)); background: repeating-linear-gradient(var(--white) 0 calc(var(--tall) - 2px), var(--edge) calc(var(--tall) - 2px) var(--tall)); }
+.original { max-width: 8.5in; margin: 18px auto 0; }
+.original summary { width: fit-content; padding: 8px 2px; color: var(--soft); cursor: pointer; }
+.original p { margin: 4px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 
 /* reading on screen: tap to cross off, tap photos to enlarge */
 [data-done] { cursor: pointer; }
@@ -321,7 +328,7 @@ td.step.after { box-shadow: inset -6px 0 var(--ring); }
   .choices span { padding: 4px 11px; }
   .track { flex: none; }
   #desk { padding: 4px 10px 100px; overflow: visible; }
-  #desk .sheet, #desk .sheet.sideways { width: 100%; min-height: 0; padding: 12px; font-size: 16px; }
+  #desk .sheet, #desk .sheet.sideways { width: 100%; min-height: 0; padding: 12px; font-size: 16px; background: var(--white); }
   #desk .meta { flex-wrap: wrap; }
   #desk .meta > div { flex: 1 1 40%; border-left: 0; }
   #desk .diagram { overflow-x: auto; }
