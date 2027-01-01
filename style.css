@@ -67,7 +67,6 @@ body:not(.show-list) #home, .show-list #main { display: none; }
 .card:hover, .blank:hover { background: none; }
 .card b, .blank b { display: block; padding: 12px 2px 0; font-size: 19px; line-height: 1.25; overflow-wrap: anywhere; }
 .card small { display: block; padding: 2px 2px 0; font-size: 16px; color: var(--soft); }
-.quiet-link { text-align: left; min-height: 34px; margin-left: -12px; padding: 4px 14px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .none { align-self: center; font-size: 19px; }
 #list li { position: relative; }
 .mark { position: absolute; top: 8px; left: 8px; width: 40px; min-height: 40px; padding: 0; opacity: 0; }
@@ -215,14 +214,15 @@ td:has(> [data-done]) { cursor: pointer; }
 /* colors: cells are tints so words stay readable, lines and headings share one ink */
 .c-yellow { --c: #fff0a3; } .c-orange { --c: #ffdcb8; } .c-pink { --c: #ffd6de; } .c-purple { --c: #e6dbfa; }
 .c-blue { --c: #d3e7fb; } .c-green { --c: #d5edcf; } .c-gray { --c: #e4e6e4; } .c-none { --c: #fff; }
-td[class*=' c-'] { background: var(--c); }
+td[class*=' c-'], .head [class*=' c-'] { background: var(--c); }
 .ink-green { --line: #2f8f46; --accent: #1c6b35; } .ink-blue { --line: #3478bd; --accent: #1d548c; } .ink-purple { --line: #8159b8; --accent: #5f3a95; }
 .ink-red { --line: #c4493f; --accent: #9a2b22; } .ink-brown { --line: #96693a; --accent: #6f4a22; } .ink-black { --line: #3a3f3c; --accent: #262b28; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatch { width: 36px; min-height: 36px; padding: 0; border: 1.5px solid #2a252059; border-radius: 50%; background: var(--c); }
-.swatch[class*=ink-] { background: var(--line); border-color: transparent; }
+.swatch.swatch:hover { background: var(--c); }
+.swatch.swatch[class*=ink-] { background: var(--line); border-color: transparent; }
 .swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--white), 0 0 0 4px var(--ink); }
-.c-none.swatch { background: linear-gradient(to top right, #fff 46%, #a3261c 46% 54%, #fff 54%); }
+.swatch.swatch.c-none { background: linear-gradient(to top right, #fff 46%, #a3261c 46% 54%, #fff 54%); }
 .inks { display: flex; align-items: center; } .inks > span { width: 58px; }
 .drop { width: 22px; height: 22px; border: 1.5px solid var(--edge); border-radius: 50%; background: var(--c); }
 .menu.up > div { top: auto; bottom: calc(100% + 12px); right: auto; left: 50%; min-width: 0; padding: 10px; transform: translateX(-50%); animation: none !important; }
@@ -245,7 +245,7 @@ td[class*=' c-'] { background: var(--c); }
 .field:empty { min-width: 2em; }
 .field:empty::before { content: attr(data-hint); color: var(--soft); }
 .editing td.step, .editing td.ing { cursor: text; }
-td.active { background: var(--tint); }
+td.active:not([class*=' c-']) { background: var(--tint); }
 #desk td.included { background: var(--mark); }
 
 /* margin tabs: one strip down the side of the diagram */

@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 let recipes = [];
 let cur = null; // the open recipe
 let editing = false;
-let active = null; // { kind: 'item' | 'prep', id } last cell clicked
+let active = null; // { kind: 'item' | 'prep' | 'box' | 'notes', id } last cell clicked; a box is part of the heading
 let ticked = new Set();
 let undoStack = [];
 let redoStack = [];
@@ -266,6 +266,8 @@ function kindPicker(now, pick, props = {}, first = 'Choose') {
   return box;
 }
 
+const fill = (n, ...kids) => { n.append(...kids.filter(Boolean)); return n; };
+
 /* Builds one recipe. The same function draws the screen, the printed page and the measuring copy. */
 function drawSheet(r, { edit = false, live = false, number = 0 } = {}) {
   const meta = [
@@ -275,19 +277,22 @@ function drawSheet(r, { edit = false, live = false, number = 0 } = {}) {
     ['category', 'Kind', 'Desserts, soups'],
   ].filter(([k]) => edit || r[k].trim());
 
+  // The heading's boxes can be colored too. Clicking anywhere in one puts the cursor in it.
+  const box = (k, cls) => el('div', { class: cls + tint({ color: r.colors?.[k] }), 'data-box': k,
+    onclick: edit ? (e) => { if (!e.target.closest('[data-key]')) focusKey(k); } : null });
   const head = el('header', { class: 'head' },
-    el('div', { class: 'name' },
+    fill(box('title', 'name'),
       field(edit, 'h1', '', r.title || (edit ? '' : titleOf(r)), {
-        key: 'title', hint: 'Recipe name', label: 'Recipe name', onEnter: () => focusKey('serves'),
+        key: 'title', hint: 'Recipe name', label: 'Recipe name', onEnter: () => focusKey('serves'), onfocus: () => setActive('box', 'title'),
         write: (v) => { cur.title = v; drawList(); },
       }),
       number ? el('span', { class: 'number', text: `No. ${number}` }) : null),
     meta.length ? el('div', { class: 'meta' }, meta.map(([k, label, hint]) => {
-      const cell = el('div', {}, el('span', { class: 'label', text: label }));
+      const cell = fill(box(k, 'fact'), el('span', { class: 'label', text: label }));
       if (k === 'category' && edit) {
-        cell.append(kindPicker(r.category, (v) => change(() => { cur.category = v; }), { 'data-key': k }));
+        cell.append(kindPicker(r.category, (v) => change(() => { cur.category = v; }), { 'data-key': k, onfocus: () => setActive('box', k) }));
       } else {
-        cell.append(field(edit, 'span', 'value', r[k], { key: k, hint, label, onEnter: () => {}, write: (v) => { cur[k] = v; } }));
+        cell.append(field(edit, 'span', 'value', r[k], { key: k, hint, label, onEnter: () => {}, onfocus: () => setActive('box', k), write: (v) => { cur[k] = v; } }));
       }
       return cell;
     })) : null);
@@ -748,8 +753,7 @@ function drawList() {
     const shown = q ? grouped(hits) : groups.filter(([name]) => !kindShown || name.toLowerCase() === kindShown.toLowerCase());
     const list = shown.flatMap(([, rs]) => rs).sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
     $('list').replaceChildren(el('ul', {},
-      q ? null : el('li', {}, el('button', { type: 'button', class: 'blank', id: 'new', onclick: newRecipe }, el('span', { class: 'sheet-blank' }), el('b', { text: 'New recipe' })),
-        button('Import a link or Word file', openLink, { class: 'quiet-link' })),
+      q ? null : el('li', {}, el('button', { type: 'button', class: 'blank', id: 'new', onclick: newRecipe }, el('span', { class: 'sheet-blank' }), el('b', { text: 'New recipe' }))),
       list.map((r) => el('li', {}, miniature(r), pickMark(r)))));
     drawPicks();
     if (!hits.length && q) $('list').append(el('p', { class: 'empty', text: 'No recipes match that search.' }));
@@ -843,7 +847,7 @@ function render(focus) {
   const ids = new Set();
   Tree.walk(cur.items, (n) => ids.add(n.id));
   ticked = new Set([...ticked].filter((id) => ids.has(id)));
-  if (active && active.kind !== 'notes' && !(active.kind === 'item' ? ids.has(active.id) : cur.prep.some((p) => p.id === active.id))) active = null;
+  if (active && !['notes', 'box'].includes(active.kind) && !(active.kind === 'item' ? ids.has(active.id) : cur.prep.some((p) => p.id === active.id))) active = null;
   scrollTo(0, y);
   if (focus) focusKey(focus);
   else if (toolId) $(toolId)?.focus({ preventScroll: true });
@@ -964,6 +968,14 @@ function drawBar(included = 0) {
       node.img ? button('Remove picture', () => change(() => { delete node.img; })) : button('Picture', () => pickPhotos(id), { 'aria-label': 'Add picture' }),
       button('Delete', () => change(() => { active = null; Tree.remove(cur.items, id); }), { class: 'danger', 'aria-label': step ? 'Remove step' : 'Delete ingredient' })];
   } else if (active.kind === 'notes') parts = looks;
+  else if (active.kind === 'box') {
+    parts = [swatches(['', ...Store.COLORS], cur.colors?.[id], (c) => change(() => {
+      const colors = { ...cur.colors };
+      if (c) colors[id] = c; else delete colors[id];
+      cur.colors = colors;
+      return id;
+    }), 'c')];
+  }
   else {
     parts = [...looks, button('Delete line', () => change(() => { active = null; cur.prep = cur.prep.filter((p) => p.id !== id); }), { class: 'danger' })];
   }
@@ -971,10 +983,10 @@ function drawBar(included = 0) {
   showStyles();
 }
 $('desk').addEventListener('pointerdown', (e) => {
-  if (editing && active && !e.target.closest('.diagram, .notes, button')) { active = null; drawBar(); }
+  if (editing && active && !e.target.closest('.head, .diagram, .notes, button')) { active = null; drawBar(); }
 });
 $('desk').addEventListener('focusin', (e) => {
-  if (active && !e.target.closest('.diagram, .notes')) { active = null; drawBar(); }
+  if (active && !e.target.closest('.head, .diagram, .notes')) { active = null; drawBar(); }
 });
 // Keep the cursor in the cell when a bar button is pressed.
 $('bar').addEventListener('mousedown', (e) => e.preventDefault());
@@ -1374,6 +1386,7 @@ function setBookTitle(t) {
 
 $('viewer').addEventListener('click', (e) => { if (!e.target.closest('img, p')) $('viewer').close(); });
 $('search').addEventListener('input', drawList);
+$('import').addEventListener('click', openLink);
 $('print-book').addEventListener('click', printBook);
 $('save').addEventListener('click', saveBook);
 $('restore').addEventListener('click', () => { $('file-book').value = ''; $('file-book').click(); });

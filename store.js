@@ -98,9 +98,11 @@ const Store = (() => {
       return n?.kids && !n.kids.length ? null : n;
     }).filter(Boolean);
     const page = r.page ?? {};
+    const colors = Object.fromEntries(['title', 'serves', 'time', 'from', 'category'].filter((k) => COLORS.includes(r.colors?.[k])).map((k) => [k, r.colors[k]]));
     const notesRich = runs(r.notesRich, str(r.notes));
     return {
       ...(notesRich && { notesRich }),
+      ...(Object.keys(colors).length && { colors }),
       id: str(r.id, 80) || Tree.newId(),
       title: str(r.title), serves: str(r.serves), time: str(r.time), from: str(r.from), category: str(r.category),
       prep: list(r.prep).map((p) => look(p, { id: uid(p.id), text: str(p.text) })),

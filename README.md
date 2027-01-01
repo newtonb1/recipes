@@ -45,14 +45,14 @@ Tap a photo to enlarge it.
 
 ## Importing a Word recipe book
 
-On the home page, press **Import a link or Word file**, then **Choose a Word file**. The document is read in the browser and split
+In the menu (three dots) on the home page, press **Import a link or Word file**, then **Choose a Word file**. The document is read in the browser and split
 into recipes, with their pictures. It works best when each recipe has a clear title (a heading, bold or larger
 text) above its ingredients. Check each recipe afterwards. Older `.doc` files need saving as `.docx` first.
 Don't add a private document to this repository, since everything in it is public.
 
 ## Adding a recipe from a link
 
-On the home page, press **Import a link or Word file** and paste a recipe's web address. Browsers don't let one site read
+In the menu (three dots) on the home page, press **Import a link or Word file** and paste a recipe's web address. Browsers don't let one site read
 another, so the address is sent to a free page-reading service (allorigins.win, then r.jina.ai) that fetches it.
 Some sites block this. Pasting the recipe's text into the same box always works and sends nothing anywhere.
 The diagram is a first draft; the full instructions are kept in the notes.
