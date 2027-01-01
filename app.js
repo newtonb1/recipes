@@ -730,6 +730,7 @@ function stopPicking() { picking = false; picked.clear(); drawPicks(); }
 function pickMark(r) {
   return el('button', { type: 'button', class: 'mark', role: 'checkbox', 'aria-checked': 'false', 'data-pick': r.id, 'aria-label': 'Select ' + titleOf(r), onclick: () => pick(r) });
 }
+const divider = () => el('span', { class: 'divider', 'aria-hidden': 'true' });
 function drawPicks() {
   $('home').classList.toggle('picking', picking);
   $('select').textContent = picking ? 'Cancel' : 'Select';
@@ -740,17 +741,21 @@ function drawPicks() {
   const chosen = () => grouped(recipes.filter((r) => picked.has(r.id))).flatMap(([, list]) => list);
   const shown = [...$('list').querySelectorAll('.mark')].map((m) => m.dataset.pick);
   const off = !picked.size;
-  bar.replaceChildren(el('span', { text: off ? 'Choose recipes' : `${picked.size} selected` }),
-    shown.every((id) => picked.has(id)) ? '' : button('All', () => { shown.forEach((id) => picked.add(id)); drawPicks(); }, { 'aria-label': 'Select all' }),
-    button('Print', () => printSome(chosen()), { class: 'primary', disabled: off }),
-    off ? '' : kindPicker(null, (kind) => {
-      chosen().forEach((r) => { r.category = kind; touch(r); });
-      stopPicking();
-      drawList();
-    }, { 'aria-label': 'Move to a kind' }, 'Move to'),
-    button('Delete', () => removeRecipes(chosen()), { class: 'danger', disabled: off }),
-    button('', stopPicking, { class: 'x', 'aria-label': 'Close' }));
-  bar.querySelectorAll('select').forEach((x) => { x.value = ''; });
+  const every = shown.length > 0 && shown.every((id) => picked.has(id));
+  const info = el('div', { class: 'info' }, el('span', { text: off ? 'Choose recipes' : `${picked.size} selected`, role: 'status' }),
+    button(every ? 'Clear' : 'Select all', () => { if (every) picked.clear(); else shown.forEach((id) => picked.add(id)); drawPicks(); $('pickbar').querySelector('.info button').focus(); }, { class: 'quiet-button', disabled: !shown.length }));
+  const close = button('', stopPicking, { class: 'x', 'aria-label': 'Close' });
+  // Nothing to do until something is chosen, so the actions appear with the first one.
+  if (off) return bar.replaceChildren(info, close);
+  const move = (kind) => { chosen().forEach((r) => { r.category = kind; touch(r); }); stopPicking(); drawList(); toast(`Moved to ${kind}.`); };
+  const names = [...new Set([...KINDS, ...recipes.map((r) => r.category.trim()).filter(Boolean)])];
+  const own = el('input', { placeholder: 'Or type your own', 'aria-label': 'Move to a new kind', maxlength: '40', onkeydown: (e) => { if (e.key === 'Enter' && own.value.trim()) move(own.value.trim()); } });
+  bar.replaceChildren(info, divider(),
+    el('div', { class: 'acts' },
+      el('details', { class: 'menu up move' }, el('summary', { class: 'with-icon folder', text: 'Move to' }), el('div', {}, names.map((n) => button(n, () => move(n))), own)),
+      button('Delete', () => removeRecipes(chosen()), { class: 'with-icon bin danger' }),
+      button('Print', () => printSome(chosen()), { class: 'with-icon printer primary' })),
+    divider(), close);
 }
 
 let kindShown = null; // null is every recipe
@@ -1001,13 +1006,13 @@ function drawBar(included = 0) {
   if (ticked.size) {
     const count = included || Tree.plan(cur.items, ticked).hit.flatMap(Tree.leaves).length;
     parts = [el('span', { text: count > ticked.size ? `${ticked.size} selected, ${count} with their steps` : `${ticked.size} selected` }),
-      ...looks, button('Join into a step', () => addStep(), { class: 'primary' })];
+      ...looks, divider(), button('Join into a step', () => addStep(), { class: 'primary' })];
   } else if (node) {
     const step = Tree.isStep(node);
     $('desk').querySelector(`td[data-id="${CSS.escape(id)}"]`)?.classList.add('active');
     const { before, after } = step ? Tree.neighbors(cur.items, id) : {};
     const beside = (label, t, isAfter) => button(label, () => change(() => { Tree.putBeside(cur.items, node, t.id, isAfter); return 'item:' + id; }), { disabled: !t });
-    parts = [...looks, ...(step ? [beside('Earlier', before, false), beside('Later', after, true)] : []),
+    parts = [...looks, divider(), ...(step ? [beside('Earlier', before, false), beside('Later', after, true)] : []),
       node.img ? button('Remove picture', () => change(() => { delete node.img; })) : button('Picture', () => pickPhotos(id), { 'aria-label': 'Add picture' }),
       button('Delete', () => change(() => { active = null; Tree.remove(cur.items, id); }), { class: 'danger', 'aria-label': step ? 'Remove step' : 'Delete ingredient' })];
   } else if (active.kind === 'notes' || active.kind === 'photo') parts = looks;
@@ -1022,9 +1027,9 @@ function drawBar(included = 0) {
     parts = id === 'category' ? [swatches(['', ...Store.COLORS], cur.colors?.[id], recolor, 'c')] : [...looks, colorMenu(cur.colors?.[id], recolor)];
   }
   else {
-    parts = [...looks, button('Delete line', () => change(() => { active = null; cur.prep = cur.prep.filter((p) => p.id !== id); }), { class: 'danger' })];
+    parts = [...looks, divider(), button('Delete line', () => change(() => { active = null; cur.prep = cur.prep.filter((p) => p.id !== id); }), { class: 'danger' })];
   }
-  bar.replaceChildren(...parts, button('', closeBar, { class: 'x', 'aria-label': 'Close' }));
+  bar.replaceChildren(...parts, divider(), button('', closeBar, { class: 'x', 'aria-label': 'Close' }));
   showStyles();
 }
 $('desk').addEventListener('pointerdown', (e) => {
@@ -1359,7 +1364,7 @@ $('link').querySelector('form').addEventListener('submit', async (e) => {
   recipes.push(r);
   touch(r);
   await openRecipe(r, true);
-  document.activeElement?.blur();
+  closeBar();
   toast('This diagram is a first draft. Check it against the original instructions under the page.', null, null, { stay: true });
 });
 

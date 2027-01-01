@@ -55,6 +55,7 @@ Don't add a private document to this repository, since everything in it is publi
 In the menu (three dots) on the home page, press **Import a link or Word file** and paste a recipe's web address. Browsers don't let one site read
 another, so the address is sent to a free page-reading service (allorigins.win, then r.jina.ai) that fetches it.
 Some sites block this. Pasting the recipe's text into the same box always works and sends nothing anywhere.
+Make-ahead, storage, substitution and similar tips found on the page go into the notes.
 The diagram is a first draft. The original instructions stay under the page to check against, and are never printed.
 
 ## Organizing
