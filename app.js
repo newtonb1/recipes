@@ -137,14 +137,20 @@ function crossable(cell, id, inside, done) {
   return flip;
 }
 
-/* ---------- bold, italic, underline ---------- */
+/* ---------- bold, italic, underline, text color ---------- */
 
 const STYLES = { b: ['bold', 'Bold'], i: ['italic', 'Italic'], u: ['underline', 'Underline'] };
 const runsOf = (text, rich) => (rich && rich.map(([t]) => t).join('') === text ? rich : [[text, '']]);
 function styled(runs) {
-  return runs.map(([text, flags]) => [...flags].reduce((inner, tag) => el(tag, {}, inner), document.createTextNode(text)));
+  return runs.map(([text, flags]) => [...flags].reduce((inner, c) => (Store.TEXT[c] ? el('font', { color: Store.TEXT[c][1] }, inner) : el(c, {}, inner)), document.createTextNode(text)));
 }
-/* Read what the browser's editor made back into plain runs, keeping only b, i and u. */
+/* '#b3261e' or 'rgb(179, 38, 30)' to its letter. Anything else counts as plain. */
+function letterOf(color) {
+  const rgb = /^rgba?\((\d+), ?(\d+), ?(\d+)/.exec(color);
+  const hex = rgb ? '#' + rgb.slice(1).map((n) => (+n).toString(16).padStart(2, '0')).join('') : String(color).toLowerCase();
+  return Object.keys(Store.TEXT).find((c) => Store.TEXT[c][1] === hex) ?? '';
+}
+/* Read what the browser's editor made back into plain runs, keeping only the styles used here. */
 function readRuns(root) {
   const out = [];
   const add = (text, flags) => {
@@ -164,7 +170,9 @@ function readRuns(root) {
       if (st.textDecoration?.includes('underline')) on.add('u');
       if (/^(DIV|P)$/.test(node.nodeName) && out.length) add('\n', '');
     }
-    const next = [...'biu'].filter((c) => on.has(c)).join('');
+    const color = node !== root && (node.getAttribute('color') || st.color);
+    if (color) { Object.keys(Store.TEXT).forEach((c) => on.delete(c)); on.add(letterOf(color)); }
+    const next = Store.flagsOf([...on].join(''));
     node.childNodes.forEach((k) => visit(k, next));
   };
   visit(root, '');
@@ -177,32 +185,49 @@ function writeRuns(owner, key, richKey, runs) {
   owner[key] = text.trim() ? text : '';
   if (text.trim() && runs.some(([, f]) => f)) owner[richKey] = runs; else delete owner[richKey];
 }
-/* With words selected, styles just those words. Otherwise a button styles the whole cell, while a shortcut
- * (or anything in the notes) styles what is typed next. */
-function styleText(flag, typingOn = false) {
+/* The heading's boxes keep their styles together in cur.rich. */
+function writeBox(k, runs) {
+  const own = { text: '' };
+  writeRuns(own, 'text', 'rich', runs);
+  cur[k] = own.text;
+  const rich = { ...cur.rich };
+  if (own.rich) rich[k] = own.rich; else delete rich[k];
+  cur.rich = rich;
+}
+/* style is b, i, u, a text color letter, or '' for plain black. With words selected, styles just those words.
+ * Otherwise a button styles the whole box, while a shortcut (or anything in the notes) styles what is typed next. */
+function styleText(style, typingOn = false) {
+  const toggles = style in STYLES;
   if (ticked.size) {
     const nodes = [...ticked].map((id) => Tree.find(cur.items, id));
-    const all = nodes.every((n) => runsOf(n.text, n.rich).every(([, f]) => f.includes(flag)));
-    return change(() => nodes.forEach((n) => writeRuns(n, 'text', 'rich', runsOf(n.text, n.rich).map(([t, f]) => [t, [...'biu'].filter((c) => (c === flag ? !all : f.includes(c))).join('')]))));
+    const all = nodes.every((n) => runsOf(n.text, n.rich).every(([, f]) => f.includes(style)));
+    const next = (f) => (toggles ? (all ? f.replace(style, '') : f + style) : f.replace(/[A-Z]/g, '') + style);
+    return change(() => nodes.forEach((n) => writeRuns(n, 'text', 'rich', runsOf(n.text, n.rich).map(([t, f]) => [t, Store.flagsOf(next(f))]))));
   }
-  const box = byKey(active.kind === 'notes' ? 'notes' : `${active.kind}:${active.id}`);
-  if (!box?.textContent) return;
+  const box = byKey(['notes', 'box'].includes(active.kind) ? active.id ?? 'notes' : `${active.kind}:${active.id}`);
+  if (!box) return;
   if (document.activeElement !== box) focusEnd(box);
-  const whole = getSelection().isCollapsed && !typingOn && active.kind !== 'notes';
+  const whole = box.textContent && getSelection().isCollapsed && !typingOn && active.kind !== 'notes';
   if (whole) getSelection().selectAllChildren(box);
   document.execCommand('styleWithCSS', false, false);
-  document.execCommand(STYLES[flag][0]);
+  if (toggles) document.execCommand(STYLES[style][0]);
+  else document.execCommand('foreColor', false, style ? Store.TEXT[style][1] : '#000000');
   if (whole) getSelection().collapseToEnd();
   showStyles();
 }
+/* Shows in the bar how the selected words look now. */
 function showStyles() {
+  const nodes = [...ticked].map((id) => Tree.find(cur.items, id)).filter(Boolean);
+  const typingIn = document.activeElement?.isContentEditable;
   for (const b of $('bar').querySelectorAll('[data-style]')) {
     const flag = b.dataset.style;
-    const nodes = [...ticked].map((id) => Tree.find(cur.items, id)).filter(Boolean);
     const on = nodes.length ? nodes.every((n) => runsOf(n.text, n.rich).every(([, f]) => f.includes(flag)))
-      : document.activeElement?.isContentEditable && document.queryCommandState(STYLES[flag][0]);
+      : typingIn && document.queryCommandState(STYLES[flag][0]);
     b.setAttribute('aria-pressed', String(!!on));
   }
+  const letter = nodes.length ? (/[A-Z]/.exec(runsOf(nodes[0].text, nodes[0].rich)[0][1])?.[0] ?? '') : typingIn ? letterOf(document.queryCommandValue('foreColor')) : '';
+  $('bar').querySelector('.letter')?.style.setProperty('--t', Store.TEXT[letter]?.[1] ?? '#000');
+  for (const b of $('bar').querySelectorAll('[data-text]')) b.setAttribute('aria-pressed', String(b.dataset.text === letter));
 }
 document.addEventListener('selectionchange', () => { if (!$('bar').hidden) showStyles(); });
 
@@ -294,7 +319,7 @@ function drawSheet(r, { edit = false, live = false, number = 0 } = {}) {
     fill(box('title', 'name'),
       field(edit, 'h1', '', r.title || (edit ? '' : titleOf(r)), {
         key: 'title', hint: 'Recipe name', label: 'Recipe name', onEnter: () => focusKey('serves'), onfocus: () => setActive('box', 'title'),
-        write: (v) => { cur.title = v; drawList(); },
+        rich: { runs: r.rich?.title, write: (v) => { writeBox('title', v); drawList(); } },
       }),
       number ? el('span', { class: 'number', text: `No. ${number}` }) : null),
     meta.length ? el('div', { class: 'meta' }, meta.map(([k, label, hint]) => {
@@ -302,7 +327,7 @@ function drawSheet(r, { edit = false, live = false, number = 0 } = {}) {
       if (k === 'category' && edit) {
         cell.append(kindPicker(r.category, (v) => change(() => { cur.category = v; }), { 'data-key': k, onfocus: () => setActive('box', k) }));
       } else {
-        cell.append(field(edit, 'span', 'value', r[k], { key: k, hint, label, onEnter: () => {}, onfocus: () => setActive('box', k), write: (v) => { cur[k] = v; } }));
+        cell.append(field(edit, 'span', 'value', r[k], { key: k, hint, label, onEnter: () => {}, onfocus: () => setActive('box', k), rich: { runs: r.rich?.[k], write: (v) => writeBox(k, v) } }));
       }
       return cell;
     })) : null);
@@ -482,7 +507,7 @@ function drawPhotos(r, top, edit, live) {
     return el('figure', { class: p.size },
       live ? el('button', { type: 'button', class: 'photo', 'aria-label': 'Enlarge: ' + pic.alt, onclick: () => enlarge(pic, p.caption) }, pic) : pic,
       edit || p.caption.trim() ? field(edit, 'figcaption', '', p.caption, {
-        key: 'photo:' + p.id, hint: 'Caption', label: 'Photo caption', onEnter: () => {}, write: (v) => { p.caption = v; },
+        key: 'photo:' + p.id, hint: 'Caption', label: 'Photo caption', onEnter: () => {}, onfocus: () => setActive('photo', p.id), rich: { runs: p.rich, write: (v) => writeRuns(p, 'caption', 'rich', v) },
       }) : null,
       edit ? el('div', { class: 'photo-tools' },
         ['small', 'medium', 'large'].map((s) => button(s[0].toUpperCase() + s.slice(1), () => set('size', s), { 'aria-pressed': String(p.size === s) })),
@@ -860,7 +885,7 @@ function render(focus) {
   const ids = new Set();
   Tree.walk(cur.items, (n) => ids.add(n.id));
   ticked = new Set([...ticked].filter((id) => ids.has(id)));
-  if (active && !['notes', 'box'].includes(active.kind) && !(active.kind === 'item' ? ids.has(active.id) : cur.prep.some((p) => p.id === active.id))) active = null;
+  if (active && !['notes', 'box'].includes(active.kind) && !(active.kind === 'item' ? ids.has(active.id) : active.kind === 'photo' ? cur.photos.some((p) => p.id === active.id) : cur.prep.some((p) => p.id === active.id))) active = null;
   scrollTo(0, y);
   if (focus) focusKey(focus);
   else if (toolId) $(toolId)?.focus({ preventScroll: true });
@@ -962,12 +987,17 @@ function drawBar(included = 0) {
   if (bar.hidden) return;
   let parts;
   const targets = ticked.size ? [...ticked].map((x) => Tree.find(cur.items, x)) : [node ?? cur.prep.find((p) => p.id === id)].filter(Boolean);
-  const looks = [...Object.entries(STYLES).map(([flag, [, label]]) => button(label[0], () => styleText(flag), { class: 'style ' + flag, 'data-style': flag, 'aria-label': label, title: label })),
-    targets.length ? el('details', { class: 'menu up' }, el('summary', { 'aria-label': 'Cell color', title: 'Cell color' }, el('span', { class: 'drop c-' + (targets[0].color ?? 'none') })),
-      el('div', {}, swatches(['', ...Store.COLORS], targets[0].color, (c) => change(() => {
-        targets.forEach((t) => { if (c) t.color = c; else delete t.color; });
-        return ticked.size ? null : `${active.kind}:${id}`;
-      }), 'c'))) : ''];
+  const colorMenu = (now, pick) => el('details', { class: 'menu up' }, el('summary', { 'aria-label': 'Cell color', title: 'Cell color' }, el('span', { class: 'drop c-' + (now ?? 'none') })),
+    el('div', {}, swatches(['', ...Store.COLORS], now, pick, 'c')));
+  const heading = active?.kind === 'box' && id === 'title'; // always bold
+  const looks = [...Object.entries(STYLES).filter(([flag]) => !(heading && flag === 'b')).map(([flag, [, label]]) => button(label[0], () => styleText(flag), { class: 'style ' + flag, 'data-style': flag, 'aria-label': label, title: label })),
+    el('details', { class: 'menu up' }, el('summary', { 'aria-label': 'Text color', title: 'Text color' }, el('span', { class: 'letter', text: 'A' })),
+      el('div', {}, el('div', { class: 'swatches', role: 'group', 'aria-label': 'Text color' }, [['', ['black', '#000']], ...Object.entries(Store.TEXT)].map(([c, [name, hex]]) =>
+        button('A', () => styleText(c), { class: 'swatch text', style: `color: ${hex}`, 'data-text': c, 'aria-label': `${name} text`, title: name }))))),
+    targets.length ? colorMenu(targets[0].color, (c) => change(() => {
+      targets.forEach((t) => { if (c) t.color = c; else delete t.color; });
+      return ticked.size ? null : `${active.kind}:${id}`;
+    })) : ''];
   if (ticked.size) {
     const count = included || Tree.plan(cur.items, ticked).hit.flatMap(Tree.leaves).length;
     parts = [el('span', { text: count > ticked.size ? `${ticked.size} selected, ${count} with their steps` : `${ticked.size} selected` }),
@@ -980,14 +1010,16 @@ function drawBar(included = 0) {
     parts = [...looks, ...(step ? [beside('Earlier', before, false), beside('Later', after, true)] : []),
       node.img ? button('Remove picture', () => change(() => { delete node.img; })) : button('Picture', () => pickPhotos(id), { 'aria-label': 'Add picture' }),
       button('Delete', () => change(() => { active = null; Tree.remove(cur.items, id); }), { class: 'danger', 'aria-label': step ? 'Remove step' : 'Delete ingredient' })];
-  } else if (active.kind === 'notes') parts = looks;
+  } else if (active.kind === 'notes' || active.kind === 'photo') parts = looks;
   else if (active.kind === 'box') {
-    parts = [swatches(['', ...Store.COLORS], cur.colors?.[id], (c) => change(() => {
+    const recolor = (c) => change(() => {
       const colors = { ...cur.colors };
       if (c) colors[id] = c; else delete colors[id];
       cur.colors = colors;
       return id;
-    }), 'c')];
+    });
+    // Kind is picked from a list, so it has no words to style.
+    parts = id === 'category' ? [swatches(['', ...Store.COLORS], cur.colors?.[id], recolor, 'c')] : [...looks, colorMenu(cur.colors?.[id], recolor)];
   }
   else {
     parts = [...looks, button('Delete line', () => change(() => { active = null; cur.prep = cur.prep.filter((p) => p.id !== id); }), { class: 'danger' })];
@@ -996,10 +1028,10 @@ function drawBar(included = 0) {
   showStyles();
 }
 $('desk').addEventListener('pointerdown', (e) => {
-  if (editing && active && !e.target.closest('.head, .diagram, .notes, button')) { active = null; drawBar(); }
+  if (editing && active && !e.target.closest('.head, .diagram, .notes, figcaption, button')) { active = null; drawBar(); }
 });
 $('desk').addEventListener('focusin', (e) => {
-  if (active && !e.target.closest('.head, .diagram, .notes')) { active = null; drawBar(); }
+  if (active && !e.target.closest('.head, .diagram, .notes, figcaption')) { active = null; drawBar(); }
 });
 // Keep the cursor in the cell when a bar button is pressed.
 $('bar').addEventListener('mousedown', (e) => e.preventDefault());

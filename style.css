@@ -234,6 +234,8 @@ td[class*=' c-'], .head [class*=' c-'] { background: var(--c); }
 .drop { width: 22px; height: 22px; border: 1.5px solid var(--edge); border-radius: 50%; background: var(--c); }
 .menu.up > div { top: auto; bottom: calc(100% + 12px); right: auto; left: 50%; min-width: 0; padding: 10px; transform: translateX(-50%); animation: none !important; }
 .menu.up .swatches { flex-wrap: nowrap; }
+.letter { padding: 0 3px; font-size: 18px; font-weight: 700; line-height: 1.15; border-bottom: 4px solid var(--t, #000); }
+.swatch.swatch.text, .swatch.swatch.text:hover { display: grid; place-items: center; text-align: center; font-size: 18px; font-weight: 700; background: var(--white); }
 .style { width: 42px; padding: 0; font-size: 18px; } .style.b { font-weight: 700; } .style.i { font-style: italic; } .style.u { text-decoration: underline; text-underline-offset: 3px; }
 .style[aria-pressed=true] { background: var(--pad-line); }
 
