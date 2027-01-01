@@ -17,13 +17,17 @@ http://localhost:8000. Opening `index.html` directly works too, but without the 
 
 Recipes and photos are saved in the browser they were typed into. They are **not** sent to GitHub, and
 they do not appear on other devices by themselves. Clearing browser data erases them, and Safari may
-erase them after a week without a visit. Use **Save** regularly to download a copy. It is in the menu (three dots) on the home page,
+erase them after a week without a visit. Use **Save** regularly. It is in the menu (three dots) on the home page,
 along with the other book tools.
 
+**Save** downloads the book as a Word file that also carries the recipes themselves, photos and colors included.
+
+- **After clearing the browser:** open the site, choose **Open a saved book**, and pick that Word file. The book comes
+  back exactly as it was saved. Changes made to the file in Word are not read back.
 - **Move to another device:** press **Save**, then use **Open a saved book** there.
-- **Publish the book:** press **Save**, rename the file `book.json`, and replace the one in the repository.
+- **Publish the book:** press **Save**, rename the file `book.docx`, and put it in the repository. It is used instead of `book.json`.
   New visitors start with those recipes. People who already use the site are
-  offered any new ones once. Anyone who can open the site can read `book.json`.
+  offered any new ones once. Anyone who can open the site can read it.
 
 ## Making a diagram
 
@@ -65,8 +69,8 @@ shows the photo on its card; the rest show their diagram.
 
 ## Printing
 
-**Print** opens the browser's print window, set up for 8.5 x 11 paper. Choose "Save as PDF"
-there to make a file. Recipes shrink to fit one page unless you turn that off.
+**Print** opens the browser's print window, set up for 8.5 x 11 paper. **Save as PDF** makes a file to share:
+the whole book from the home page menu, or one recipe from the menu on its page. Recipes shrink to fit one page unless you turn that off.
 To print only some, press **Select** on the home page, choose recipes, then **Print**.
 **Print the whole book** adds a contents page and numbers every recipe.
 
@@ -78,7 +82,8 @@ To print only some, press **Select** on the home page, choose recipes, then **Pr
 | `store.js` | Saving in the browser, saved copies |
 | `import.js` | Turning a link or pasted text into a recipe |
 | `word.js` | Reading a Word document |
+| `export.js` | Making PDF and Word files, and opening saved ones |
 | `app.js` | The screen, editing and printing |
 | `style.css` | Look of the site and the printed page |
 | `book.json` | Recipes a new visitor starts with |
-| `fonts/` | Fira Sans, under the SIL Open Font License |
+| `fonts/` | Fira Sans (`.woff2` for the screen, `.ttf` for PDF files), under the SIL Open Font License |

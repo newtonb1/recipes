@@ -20,6 +20,7 @@
         <button id="import">Import a link or Word file</button>
         <button id="print-book">Print the whole book</button>
         <button id="save">Save<small id="save-note"></small></button>
+        <button id="save-pdf">Save as PDF</button>
         <button id="restore">Open a saved book</button>
       </div></details>
     </header>
@@ -61,8 +62,8 @@
   <button type="button">Close</button>
   <div id="viewer-body"></div>
 </dialog>
-<input id="file-book" type="file" accept=".json,application/json" hidden>
-<input id="file-word" type="file" accept=".docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+<input id="file-book" type="file" accept=".docx,.json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+<input id="file-word" type="file" accept=".docx,.doc,.json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
 <input id="file-photo" type="file" accept="image/*" multiple hidden>
 <div id="measure" aria-hidden="true" inert></div>
 <div id="print" aria-hidden="true"></div>
@@ -70,6 +71,7 @@
 <script src="store.js"></script>
 <script src="import.js"></script>
 <script src="word.js"></script>
+<script src="export.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

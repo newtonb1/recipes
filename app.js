@@ -39,8 +39,8 @@ function toast(text, label, action, { stay = false, onclose } = {}) {
   if (!stay) toastTimer = setTimeout(close, action ? 12000 : 5000);
 }
 
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+function download(name, blob) {
+  const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: name });
   document.body.append(a);
   a.click();
@@ -634,42 +634,70 @@ async function printRecipe() {
   window.print();
 }
 
-async function printBook() {
-  if (!recipes.length) return toast('There are no recipes to print yet.');
+/* Every recipe laid out on its own page, and a contents page when it is the whole book. */
+async function bookPages(list, whole) {
   clearTimeout(fitTimer);
   fitRun++;
-  const groups = grouped(recipes).map(([kind, list]) => [kind === KIND_NONE ? 'Other recipes' : kind, list]);
   const pages = [];
   const contents = el('div', { class: 'contents' });
   let number = 0;
-  for (const [kind, list] of groups) {
-    contents.append(el('h2', { text: kind }));
+  for (const [kind, group] of grouped(list)) {
     const ol = el('ol');
-    for (const r of list) {
+    for (const r of group) {
       number++;
       ol.append(el('li', {}, el('span', { text: titleOf(r) }), el('span', { text: `No. ${number}` })));
-      const { sheet } = await fitted(r, number);
-      pages.push(el('div', { class: 'page ' + (isSide(r) ? 'land' : 'port') }, sheet));
+      pages.push({ recipe: r, node: (await fitted(r, whole ? number : 0)).sheet, side: isSide(r) });
     }
-    contents.append(ol);
+    contents.append(el('h2', { text: kind === KIND_NONE ? 'Other recipes' : kind }), ol);
   }
+  if (whole) pages.unshift({ node: el('div', {}, el('h1', { class: 'cover', text: bookTitle }), contents), side: false });
+  return pages;
+}
+async function printPages(pages) {
   setPaper(null);
-  $('print').replaceChildren(el('div', { class: 'page port' }, el('h1', { class: 'cover', text: bookTitle }), contents), ...pages);
+  $('print').replaceChildren(...pages.map(({ node, side }) => el('div', { class: 'page ' + (side ? 'land' : 'port') }, node)));
   window.addEventListener('afterprint', refit, { once: true });
   window.print();
+}
+async function printBook() {
+  if (!recipes.length) return toast('There are no recipes to print yet.');
+  await printPages(await bookPages(recipes, true));
+}
+
+/* ---------- PDF and Word files ---------- */
+
+/* Puts a page on the hidden desk at its real width while fn reads it. */
+async function layOut(node, side, fn) {
+  const box = el('div', { style: `width:${(side ? 10 : 7.5) * INCH}px` }, node);
+  $('measure').append(box);
+  try {
+    await Promise.all([document.fonts.ready, ...[...box.querySelectorAll('img')].map((i) => i.decode().catch(() => {}))]);
+    return await fn(box);
+  } finally { box.remove(); }
+}
+async function savePdf(list, name, whole) {
+  if (!list.length) return toast('There are no recipes to save yet.');
+  toast('Making the PDF.', null, null, { stay: true });
+  try {
+    await flush();
+    download(name + '.pdf', await Export.pdf(await bookPages(list, whole), whole ? bookTitle : titleOf(list[0]), layOut));
+    toast('PDF saved.');
+  } catch (e) { console.error(e); toast('The PDF could not be made. Use Print and choose Save as PDF instead.'); } finally { if (cur) refit(); }
+}
+async function saveWord(list, name, title) {
+  if (!list.length) { toast('There are no recipes to save yet.'); return false; }
+  toast('Making the Word file.', null, null, { stay: true });
+  try {
+    await flush();
+    const pages = (await bookPages(list, false)).map(({ recipe, node, side }) => ({ recipe, sheet: node, side }));
+    download(name + '.docx', await Export.word(pages, title || titleOf(list[0]), await Store.toFile(list, title), layOut));
+    toast('Saved. You can open this file in Word, or here again to get everything back.');
+    return true;
+  } catch (e) { console.error(e); toast('The Word file could not be made.'); return false; } finally { if (cur) refit(); }
 }
 
 /* Just these recipes, one after another, with no contents page. */
-async function printSome(list) {
-  clearTimeout(fitTimer);
-  fitRun++;
-  const pages = [];
-  for (const r of list) pages.push(el('div', { class: 'page ' + (isSide(r) ? 'land' : 'port') }, (await fitted(r)).sheet));
-  setPaper(null);
-  $('print').replaceChildren(...pages);
-  window.addEventListener('afterprint', refit, { once: true });
-  window.print();
-}
+async function printSome(list) { await printPages(await bookPages(list, false)); }
 
 /* ---------- screen ---------- */
 
@@ -807,7 +835,7 @@ function drawList() {
 
 const day = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 function saveNote() {
-  $('save-note').textContent = lastBackup ? `Last saved ${day(lastBackup)}` : 'Not saved yet';
+  $('save-note').textContent = `Word file, opens here again. ${lastBackup ? `Last saved ${day(lastBackup)}` : 'Not saved yet'}`;
 }
 /* A reminder on the home page every few days while there are changes no saved copy has. */
 const REMIND = 3 * 864e5;
@@ -908,7 +936,8 @@ function drawTools() {
   const setPage = (k, v) => change(() => { cur.page[k] = v; });
   const more = menu('more', el('span', { class: 'dots' }), 'More', 
     button('Make a copy', duplicate),
-    button('Save as a file to share', async () => download(fileName(titleOf(r)) + '.json', await Store.toFile([r], ''))),
+    button('Save as PDF', () => savePdf([r], fileName(titleOf(r)), false)),
+    button('Save as Word', () => saveWord([r], fileName(titleOf(r)), '')),
     button('Delete recipe', removeRecipe, { class: 'danger' }));
   const page = editing ? menu('page-menu', 'Page', 'Page setup',
     choices('Paper', 'side', r.page.side, [['auto', 'Auto'], [false, 'Upright'], [true, 'Sideways']], setPage),
@@ -923,7 +952,7 @@ function drawTools() {
     editing ? button('', undo, { id: 'undo', class: 'icon', 'aria-label': 'Undo', title: 'Undo' }) : button('Clear crossed-off', () => setDone([...doneSet(r)], false), { id: 'uncross', hidden: !doneSet(r).size }),
     editing ? button('', redo, { id: 'redo', class: 'icon', 'aria-label': 'Redo', title: 'Redo' }) : null,
     page,
-    button('Print', printRecipe, { title: 'Print or save as PDF' }),
+    button('Print', printRecipe, { title: 'Print this recipe' }),
     more,
     button(editing ? 'Done' : 'Edit', toggle, { class: 'primary', id: 'mode' }),
   ].filter(Boolean));
@@ -1313,16 +1342,24 @@ function openLink() {
   $('link').showModal();
 }
 $('link-word').addEventListener('click', () => { $('file-word').value = ''; $('file-word').click(); });
-$('file-word').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const say = (t) => { $('link-note').textContent = t; };
+/* Opens any file: a book saved here as Word, an older saved book, or someone's own Word document. */
+async function openFile(file, say) {
   if (/\.doc$/i.test(file.name)) return say('This is an older kind of Word file. Open it in Word, choose Save As, pick .docx, then try again.');
-  say('Reading the document.');
+  if (/\.pdf$/i.test(file.name)) return say('A PDF cannot be opened here. Choose the Word file you saved instead.');
+  await flush();
   let found;
-  try { found = await Word.read(file); } catch (err) {
+  try {
+    const kept = /\.json$/i.test(file.name) ? { text: await file.text() } : await Export.saved(file);
+    if (kept) {
+      const book = Store.parse(kept.text);
+      $('link').close();
+      return await addToBook(book, kept.edited ? ' Changes made in Word are not included.' : '');
+    }
+    say('Reading the document.');
+    found = await Word.read(file);
+  } catch (err) {
     console.error(err);
-    return say('That file could not be read. Check that it opens in Word and is saved as .docx.');
+    return say('That file could not be read. Choose a Word file (.docx).');
   }
   if (!found.length) return say('No recipes found. Each recipe needs a title and a list of ingredients. You can also paste one here.');
   let missed = 0;
@@ -1342,7 +1379,8 @@ $('file-word').addEventListener('change', async (e) => {
   const n = added.length;
   toast(`Added ${n} ${n === 1 ? 'recipe' : 'recipes'}. Check each one; the original instructions are under its page.${missed ? ` ${missed} ${missed === 1 ? 'picture' : 'pictures'} could not be read.` : ''}`,
     'Undo', () => removeRecipes(added), { stay: true });
-});
+}
+$('file-word').addEventListener('change', (e) => { if (e.target.files[0]) openFile(e.target.files[0], (t) => { $('link-note').textContent = t; }); });
 $('link-cancel').addEventListener('click', () => $('link').close());
 $('link').querySelector('form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1373,13 +1411,30 @@ $('link').querySelector('form').addEventListener('submit', async (e) => {
 async function saveBook() {
   const day = new Date();
   const stamp = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-  download(`${fileName(bookTitle)}-${stamp}.json`, await Store.toFile(recipes, bookTitle));
+  if (!await saveWord(recipes, `${fileName(bookTitle)}-${stamp}`, bookTitle)) return;
   lastBackup = Date.now();
   saveNote();
   await Store.set('lastBackup', lastBackup);
 }
 
-async function addToBook(book) {
+/* True while the book is still just the sample it came with, as in a new or cleared browser. */
+async function untouched() {
+  const starter = await Store.get('starter');
+  return !recipes.length || (!!starter && recipes.every((r) => starter[r.id] === r.updated));
+}
+async function addToBook(book, more = '') {
+  // Opening a saved book in a fresh browser should give back that book, not that book plus the sample.
+  if (book.title && await untouched()) {
+    for (const r of recipes) if (!book.recipes.some((b) => b.id === r.id)) await Store.del(r.id);
+    for (const [id, data] of book.images) await Store.addImage(data, id);
+    recipes = book.recipes;
+    for (const r of recipes) await Store.put(r);
+    setBookTitle(book.title);
+    kindShown = null;
+    await openRecipe(null);
+    return toast(`Your recipe book is back, with ${recipes.length} ${recipes.length === 1 ? 'recipe' : 'recipes'}.${more}`);
+  }
+  if (book.title && bookTitle === 'Our Recipe Book') setBookTitle(book.title);
   const same = (a, b) => JSON.stringify({ ...Store.clean(a), updated: 0 }) === JSON.stringify({ ...Store.clean(b), updated: 0 });
   const mine = new Map(recipes.map((r) => [r.id, r]));
   const fresh = book.recipes.filter((r) => !mine.has(r.id));
@@ -1403,23 +1458,14 @@ async function addToBook(book) {
   for (const r of [...fresh, ...clash]) await Store.put(r);
   const n = fresh.length + clash.length;
   await openRecipe(cur && recipes.find((r) => r.id === cur.id) || null);
-  toast(n ? `Added ${n} ${n === 1 ? 'recipe' : 'recipes'}.` : 'You already have all of these recipes.');
+  toast(n ? `Added ${n} ${n === 1 ? 'recipe' : 'recipes'}.${more}` : `You already have all of these recipes.${more}`);
 }
 
-$('file-book').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  await flush();
-  let book;
-  try { book = Store.parse(await file.text()); } catch (err) {
-    console.error(err);
-    return toast('That file is not a saved recipe book.');
-  }
-  if (book.title && bookTitle === 'Our Recipe Book') setBookTitle(book.title);
-  await addToBook(book);
-});
+$('file-book').addEventListener('change', (e) => { if (e.target.files[0]) openFile(e.target.files[0], toast); });
 
 async function fetchWebsiteBook() {
+  const word = await fetch('book.docx', { cache: 'no-cache' }).catch(() => null);
+  if (word?.ok) { const kept = await Export.saved(await word.blob()); if (kept) return Store.parse(kept.text); }
   const res = await fetch('book.json', { cache: 'no-cache' });
   if (!res.ok) throw new Error(`book.json: ${res.status}`);
   return Store.parse(await res.text());
@@ -1439,6 +1485,7 @@ $('search').addEventListener('input', drawList);
 $('import').addEventListener('click', openLink);
 $('print-book').addEventListener('click', printBook);
 $('save').addEventListener('click', saveBook);
+$('save-pdf').addEventListener('click', () => savePdf(recipes, fileName(bookTitle), true));
 $('restore').addEventListener('click', () => { $('file-book').value = ''; $('file-book').click(); });
 $('select').addEventListener('click', () => { if (picking) stopPicking(); else { picking = true; drawPicks(); } });
 /* When someone publishes new recipes in book.json, offer them once. */
@@ -1451,7 +1498,7 @@ async function offerNew() {
   if (!fresh.length) return seen();
   if (cur || !$('toast').hidden) return;
   toast(fresh.length === 1 ? `New on this site: ${titleOf(fresh[0])}` : `${fresh.length} new recipes on this site`, 'Add to my book',
-    async () => { await seen(); await addToBook({ ...book, recipes: fresh }); }, { stay: true, onclose: seen });
+    async () => { await seen(); await addToBook({ ...book, title: '', recipes: fresh }); }, { stay: true, onclose: seen });
 }
 $('book-title').addEventListener('change', (e) => setBookTitle(e.target.value));
 
@@ -1514,6 +1561,7 @@ document.addEventListener('visibilitychange', async () => {
       }
       if (book.title) bookTitle = book.title;
       await Store.set('bookTitle', bookTitle);
+      await Store.set('starter', Object.fromEntries(book.recipes.map((r) => [r.id, r.updated])));
       await Store.set('seeded', true);
     } catch (e) { console.warn('No starter recipes loaded', e); }
   }

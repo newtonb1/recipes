@@ -19,6 +19,7 @@ const Word = (() => {
       at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
     }
     return {
+      names: [...files.keys()],
       async blob(name) {
         const f = files.get(name);
         if (!f) return null;
@@ -246,5 +247,5 @@ const Word = (() => {
     return found;
   }
 
-  return { read };
+  return { read, unzip };
 })();
